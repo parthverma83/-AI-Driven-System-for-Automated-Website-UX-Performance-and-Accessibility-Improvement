@@ -140,3 +140,19 @@ test('/history returns recorded audits per URL and device', async () => {
 
   assert.equal((await fetch(base + '/history?url=not-a-url')).status, 400);
 });
+
+test('every reported issue gets a recommendation, even when scores are high', () => {
+  const { generateSmartRecommendations } = require('../server');
+  const high = { performance: 95, accessibility: 95, seo: 95, bestPractices: 95 };
+  const titles = generateSmartRecommendations(
+    ['Missing meta description', 'Missing Image Alt Text (2 images)'],
+    high
+  ).map(r => r.title);
+  assert.ok(titles.includes('Add a meta description'));
+  assert.ok(titles.includes('Add descriptive alt text to images'));
+
+  assert.deepEqual(generateSmartRecommendations([], high), [], 'nothing to fix, nothing recommended');
+
+  const generic = generateSmartRecommendations([], { performance: 40, accessibility: 95, seo: 95, bestPractices: 95 });
+  assert.deepEqual(generic.map(r => r.category), ['performance'], 'low score with no specific issue gets generic advice');
+});

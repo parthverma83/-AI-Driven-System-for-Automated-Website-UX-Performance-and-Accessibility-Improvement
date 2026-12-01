@@ -176,6 +176,7 @@ function _validateResponse(data) {
     recommendations,
     url:             data.url || 'unknown',
     estimated:       data.estimated === true,
+    source:          ['pagespeed', 'lighthouse-local', 'static'].includes(data.source) ? data.source : 'pagespeed',
     strategy:        data.strategy === 'desktop' ? 'desktop' : 'mobile',
     auditedAt:       typeof data.auditedAt === 'string' ? data.auditedAt : null,
     vitals:          Array.isArray(data.vitals)

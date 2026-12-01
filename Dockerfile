@@ -1,7 +1,15 @@
 # The Express server serves both the API and the static frontend.
-FROM node:20-alpine
+# Chromium is included so audits work without a PageSpeed API key
+# (local Lighthouse). Set PAGESPEED_API_KEY to use Google's servers instead.
+FROM node:22-bookworm-slim
 WORKDIR /app
-ENV NODE_ENV=production
+ENV NODE_ENV=production \
+    CHROME_PATH=/usr/bin/chromium \
+    LIGHTHOUSE_NO_SANDBOX=1
+
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends chromium fonts-liberation \
+ && rm -rf /var/lib/apt/lists/*
 
 COPY package*.json ./
 RUN npm ci --omit=dev

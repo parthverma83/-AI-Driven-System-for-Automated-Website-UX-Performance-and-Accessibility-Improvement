@@ -72,6 +72,18 @@ async function handleAnalyze() {
   btnText.textContent = CONFIG.COPY.BTN_LOADING;
   btnSpinner.style.display = 'block';
 
+  // A Lighthouse audit takes a while; show elapsed time so it doesn't look stuck.
+  const hint = document.querySelector('.input-hint');
+  const originalHint = hint?.textContent;
+  const startedAt = Date.now();
+  const updateProgress = () => {
+    if (!hint) return;
+    const secs = Math.round((Date.now() - startedAt) / 1000);
+    hint.textContent = `Running Lighthouse audit… ${secs}s (usually 15–40 seconds)`;
+  };
+  updateProgress();
+  const progressTimer = setInterval(updateProgress, 1000);
+
   try {
     // Call API
     const strategy = document.querySelector('input[name="strategy"]:checked')?.value === 'desktop'
@@ -117,6 +129,8 @@ async function handleAnalyze() {
   } finally {
     // Reset loading state
     analyzeBtn.disabled = false;
+    clearInterval(progressTimer);
+    if (hint?.isConnected) hint.textContent = originalHint;
     btnText.textContent = CONFIG.COPY.BTN_IDLE;
     btnSpinner.style.display = 'none';
   }

@@ -15,7 +15,7 @@ export const CONFIG = {
   API: {
     ENDPOINT:       '/analyze',  // served by server.js on the same origin
     METHOD:         'POST',
-    TIMEOUT_MS:     75000,       // PageSpeed audits often take 20–60s
+    TIMEOUT_MS:     150000,      // Lighthouse audits take 15–60s, plus time queued behind other audits
     MOCK_DELAY_MS:  1800,   // Simulated latency in demo mode
     USE_MOCK:       false,   // Flip to false when real backend is ready
   },

@@ -131,10 +131,7 @@ export function renderReport(app, result) {
     <section class="page">
       <section class="results-region" data-url="${escapeHtml(result.url)}">
         <div class="container">
-          ${result.estimated ? `
-          <div class="estimate-notice" role="status" style="margin-bottom: 24px; padding: 12px 16px; border: 1px solid #f59e0b; border-radius: 8px; color: #f59e0b; background: rgba(245, 158, 11, 0.08);">
-            <strong>Estimated scores.</strong> Live PageSpeed analysis was unavailable (rate limit), so these numbers are not measurements of this site. Add a PAGESPEED_API_KEY to the server's .env for real results.
-          </div>` : ''}
+          ${renderSourceNotice(result)}
           <!-- Metrics Grid -->
           <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 16px; margin-bottom: 32px;">
             <details class="metric-card">
@@ -293,6 +290,30 @@ export function renderReport(app, result) {
     </section>
   `;
 }
+/* ─────────────────────────────────────────
+   renderSourceNotice(result)
+   Explains where the numbers came from when
+   it is not Google PageSpeed Insights.
+   ───────────────────────────────────────── */
+function renderSourceNotice(result) {
+  if (result.source === 'static') {
+    return `
+      <div class="source-notice source-notice--warn" role="status">
+        <strong>Quick scan.</strong> Lighthouse could not run, so these scores come from checks of the page's HTML.
+        Accessibility, SEO and best-practice issues are real findings; the performance score is
+        <em>estimated from page structure</em>, not measured. Results are not saved to history.
+      </div>`;
+  }
+  if (result.source === 'lighthouse-local') {
+    return `
+      <div class="source-notice" role="status">
+        Measured with Lighthouse running on this server. Performance scores depend on the machine's speed,
+        so compare results from the same machine.
+      </div>`;
+  }
+  return '';
+}
+
 /* ─────────────────────────────────────────
    renderVitals(vitals, strategyLabel)
    Lab metric tiles (LCP, FCP, TBT, CLS, SI)

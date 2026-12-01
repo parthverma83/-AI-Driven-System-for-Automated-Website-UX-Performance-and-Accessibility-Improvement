@@ -6,7 +6,15 @@ const { rateLimit } = require('express-rate-limit');
 require('dotenv').config();
 
 const { applyPatchImprovements } = require('./lib/htmlPatcher');
-const { parsePublicHttpUrl, fetchPublicText, UserError } = require('./lib/urlSafety');
+const {
+  parsePublicHttpUrl,
+  assertPublicHostname,
+  fetchPublicPage,
+  fetchPublicText,
+  UserError,
+} = require('./lib/urlSafety');
+const { runLocalLighthouse } = require('./lib/localLighthouse');
+const { staticAudit } = require('./lib/staticAudit');
 const { createHistoryStore } = require('./lib/historyStore');
 
 // OpenAI API configuration
@@ -18,6 +26,16 @@ const MAX_HTML_BYTES = 1024 * 1024; // 1MB
 const PAGESPEED_TIMEOUT_MS = 60 * 1000;
 
 const STRATEGIES = new Set(['mobile', 'desktop']);
+
+// Which audit engine to use:
+//   auto      (default) PageSpeed if PAGESPEED_API_KEY is set, else local
+//             Lighthouse, falling back to the HTML-only quick scan
+//   pagespeed | local | static   force one engine (no fallback)
+const AUDIT_ENGINE = (process.env.AUDIT_ENGINE || 'auto').toLowerCase();
+const ENGINES = new Set(['auto', 'pagespeed', 'local', 'static']);
+if (!ENGINES.has(AUDIT_ENGINE)) {
+  throw new Error(`AUDIT_ENGINE must be one of: ${[...ENGINES].join(', ')}`);
+}
 
 const history = createHistoryStore(
   process.env.HISTORY_FILE || path.join(__dirname, 'data', 'history.json')
@@ -114,37 +132,10 @@ app.post('/analyze', analyzeLimiter, async (req, res) => {
     }
     console.log('🔄 Cache MISS for:', url);
 
-    let lighthouseData = null;
-    let metrics;
-    let issues;
-    let vitals = [];
-    let estimated = false;
-
-    try {
-      // Step 1: Get Lighthouse data from PageSpeed Insights
-      lighthouseData = await getLighthouseData(url, strategy);
-
-      // Step 2: Extract metrics and issues
-      ({ metrics, issues, vitals } = extractMetrics(lighthouseData));
-    } catch (error) {
-      if (error.message !== 'RATE_LIMIT_EXCEEDED') throw error;
-
-      // PageSpeed is rate limited: fall back to clearly-labelled estimates.
-      // These are NOT measurements, so they are flagged and never cached.
-      console.log('⚠️  PageSpeed API rate limited, using estimated data');
-      estimated = true;
-      metrics = {
-        performance: Math.floor(Math.random() * 30) + 50,
-        accessibility: Math.floor(Math.random() * 20) + 75,
-        seo: Math.floor(Math.random() * 25) + 70,
-        bestPractices: Math.floor(Math.random() * 20) + 75,
-        overall: 0,
-      };
-      issues = [
-        'Live analysis unavailable: PageSpeed Insights rate limit reached',
-        'Scores shown are estimates, not measurements of this site',
-      ];
-    }
+    // Step 1–2: Run the audit and extract metrics + issues
+    const { source, metrics, issues, vitals } = await runAudit(url, strategy);
+    // The quick scan's performance score is inferred from markup, not measured.
+    const estimated = source === 'static';
 
     // Calculate overall score as weighted average
     metrics.overall = Math.round(
@@ -160,6 +151,7 @@ app.post('/analyze', analyzeLimiter, async (req, res) => {
     const result = {
       url,
       strategy,
+      source,
       auditedAt: new Date().toISOString(),
       score: metrics.overall,
       metrics,
@@ -169,7 +161,8 @@ app.post('/analyze', analyzeLimiter, async (req, res) => {
       estimated,
     };
 
-    // Estimates are not measurements: never cache them or add them to history.
+    // Only Lighthouse measurements are cached and tracked over time, so the
+    // history never mixes them with quick-scan estimates.
     if (!estimated) {
       cacheSet(cacheKey, result);
       history.record(url, strategy, result);
@@ -183,6 +176,9 @@ app.post('/analyze', analyzeLimiter, async (req, res) => {
     }
     if (error.name === 'TimeoutError') {
       return res.status(504).json({ error: 'The analysis took too long. Please try again.' });
+    }
+    if (error.name === 'BusyError') {
+      return res.status(503).json({ error: error.message });
     }
     res.status(502).json({
       error: 'Could not analyze this website. Make sure it is public and reachable, then try again.',
@@ -207,6 +203,45 @@ async function getLighthouseData(url, strategy = 'mobile') {
   if (!response.ok) throw new Error(`PageSpeed API error: ${response.status}`);
 
   return await response.json();
+}
+
+// Run the configured audit engine(s). Returns
+// { source: 'pagespeed' | 'lighthouse-local' | 'static', metrics, issues, vitals }
+async function runAudit(url, strategy) {
+  const usePageSpeed = AUDIT_ENGINE === 'pagespeed' || (AUDIT_ENGINE === 'auto' && process.env.PAGESPEED_API_KEY);
+  const useLocal = AUDIT_ENGINE === 'local' || AUDIT_ENGINE === 'auto';
+
+  if (usePageSpeed) {
+    try {
+      return { source: 'pagespeed', ...extractMetrics(await getLighthouseData(url, strategy)) };
+    } catch (error) {
+      if (AUDIT_ENGINE === 'pagespeed') throw error;
+      console.warn(`⚠️  PageSpeed failed (${error.message}); trying local Lighthouse`);
+    }
+  }
+
+  if (useLocal) {
+    try {
+      // The browser does its own DNS lookups, so check the host up front.
+      await assertPublicHostname(new URL(url).hostname);
+      const lhr = await runLocalLighthouse(url, strategy);
+      return { source: 'lighthouse-local', ...extractMetrics({ lighthouseResult: lhr }) };
+    } catch (error) {
+      if (error instanceof UserError || AUDIT_ENGINE === 'local') throw error;
+      console.warn(`⚠️  Local Lighthouse unavailable (${error.message}); using HTML quick scan`);
+    }
+  }
+
+  const page = await fetchPublicPage(url, {
+    maxBytes: 5 * MAX_HTML_BYTES,
+    timeoutMs: 15000,
+    headers: { 'User-Agent': 'AI-UX-Auditor/1.0', Accept: 'text/html,application/xhtml+xml' },
+  });
+  if (page.contentType && !/html|xml/i.test(page.contentType)) {
+    throw new UserError(`That URL is not an HTML page (${page.contentType.split(';')[0]})`);
+  }
+  const { metrics, issues } = staticAudit(page);
+  return { source: 'static', metrics, issues, vitals: [] };
 }
 
 // Lab metrics shown in the report, in display order.
@@ -367,130 +402,220 @@ Return ONLY a JSON object (no markdown, no explanation):
   }
 }
 
-// Smart recommendations based on metrics
+// Recommendation rules. Each rule fires when any issue text matches it, so
+// every reported problem gets a fix, whatever the category scores are.
+const RECOMMENDATION_RULES = [
+  {
+    match: /LCP/,
+    title: 'Optimize hero images for faster LCP',
+    description: 'Serve the hero image as WebP/AVIF and preload it. Do not lazy-load the LCP image itself.',
+    codeSnippet: `<link rel="preload" as="image" href="hero.webp">\n<img src="hero.webp" fetchpriority="high" alt="Hero image">`,
+    estimatedImpact: 15,
+    category: 'performance',
+  },
+  {
+    match: /Blocking/,
+    title: 'Defer non-critical JavaScript',
+    description: 'Scripts without defer/async block rendering and delay interaction. Defer anything not needed for first paint.',
+    codeSnippet: `<script src="app.js" defer></script>`,
+    estimatedImpact: 12,
+    category: 'performance',
+  },
+  {
+    match: /Layout Shift/,
+    title: 'Fix layout shifts with explicit dimensions',
+    description: 'Add width and height attributes so the browser reserves space before images load',
+    codeSnippet: `<img src="image.jpg" width="800" height="600" alt="Image">`,
+    estimatedImpact: 10,
+    category: 'performance',
+  },
+  {
+    match: /lazy-loaded/,
+    title: 'Lazy-load offscreen images',
+    description: 'Images below the fold should not compete with critical content',
+    codeSnippet: `<img src="gallery-4.jpg" loading="lazy" width="400" height="300" alt="…">`,
+    estimatedImpact: 6,
+    category: 'performance',
+  },
+  {
+    match: /Large HTML document|Many (stylesheets|external scripts)/,
+    title: 'Reduce page weight and request count',
+    description: 'Bundle and minify CSS/JS, remove unused code, and enable Brotli/gzip compression',
+    codeSnippet: `<!-- Add to .htaccess -->\n<IfModule mod_deflate.c>\n  AddOutputFilterByType DEFLATE text/html text/css application/javascript\n</IfModule>`,
+    estimatedImpact: 8,
+    category: 'performance',
+  },
+  {
+    match: /Contrast/,
+    title: 'Improve color contrast ratios',
+    description: 'Ensure text meets WCAG AA standards (4.5:1 ratio)',
+    codeSnippet: `<p style="color: #1a1a1a; background: #ffffff;">High contrast text</p>`,
+    estimatedImpact: 20,
+    category: 'accessibility',
+  },
+  {
+    match: /Alt Text/,
+    title: 'Add descriptive alt text to images',
+    description: 'Describe what each image shows; use alt="" for purely decorative images',
+    codeSnippet: `<img src="photo.jpg" alt="A cat playing with a ball of yarn">`,
+    estimatedImpact: 15,
+    category: 'accessibility',
+  },
+  {
+    match: /ARIA|accessible (names|text)/,
+    title: 'Give buttons, links and form fields accessible names',
+    description: 'Icon-only controls and unlabelled inputs are announced as just "button" or "edit text" by screen readers',
+    codeSnippet: `<button aria-label="Close menu">×</button>\n<label for="email">Email</label>\n<input id="email" type="email">`,
+    estimatedImpact: 10,
+    category: 'accessibility',
+  },
+  {
+    match: /language attribute/,
+    title: 'Declare the page language',
+    description: 'Screen readers use it to pick the right pronunciation',
+    codeSnippet: `<html lang="en">`,
+    estimatedImpact: 5,
+    category: 'accessibility',
+  },
+  {
+    match: /Heading levels skip/,
+    title: 'Use headings in order',
+    description: 'Screen reader users navigate by headings; skipped levels make the outline confusing',
+    codeSnippet: `<h1>Page title</h1>\n<h2>Section</h2>\n<h3>Subsection</h3>`,
+    estimatedImpact: 4,
+    category: 'accessibility',
+  },
+  {
+    match: /disables zooming/,
+    title: 'Allow users to zoom',
+    description: 'Remove user-scalable=no and low maximum-scale values from the viewport tag',
+    codeSnippet: `<meta name="viewport" content="width=device-width, initial-scale=1">`,
+    estimatedImpact: 8,
+    category: 'accessibility',
+  },
+  {
+    match: /meta description/,
+    title: 'Add a meta description',
+    description: 'Write a unique, compelling summary for each page; search engines often show it as the snippet',
+    codeSnippet: `<meta name="description" content="Brief page summary here">`,
+    estimatedImpact: 10,
+    category: 'seo',
+  },
+  {
+    match: /Missing <title>/,
+    title: 'Add a descriptive page title',
+    description: 'The title is the headline in search results and browser tabs',
+    codeSnippet: `<title>Product name – what it does | Brand</title>`,
+    estimatedImpact: 12,
+    category: 'seo',
+  },
+  {
+    match: /noindex/,
+    title: 'Allow search engines to index the page',
+    description: 'Remove noindex unless this page should stay out of search results',
+    codeSnippet: `<meta name="robots" content="index, follow">`,
+    estimatedImpact: 20,
+    category: 'seo',
+  },
+  {
+    match: /non-descriptive/,
+    title: 'Use descriptive link text',
+    description: 'Link text should say where it goes; "click here" means nothing out of context',
+    codeSnippet: `<a href="/pricing">See pricing plans</a>`,
+    estimatedImpact: 4,
+    category: 'seo',
+  },
+  {
+    match: /Viewport Meta Tag/,
+    title: 'Add responsive viewport meta tag',
+    description: 'Without it, mobile browsers render the page at desktop width',
+    codeSnippet: `<meta name="viewport" content="width=device-width, initial-scale=1.0">`,
+    estimatedImpact: 10,
+    category: 'seo',
+  },
+  {
+    match: /HTTPS/,
+    title: 'Enforce HTTPS everywhere',
+    description: 'Redirect all HTTP traffic to HTTPS',
+    codeSnippet: `<!-- Add to .htaccess -->\nRewriteEngine On\nRewriteCond %{HTTPS} off\nRewriteRule ^(.*)$ https://%{HTTP_HOST}%{REQUEST_URI} [L,R=301]`,
+    estimatedImpact: 10,
+    category: 'bestPractices',
+  },
+  {
+    match: /Mixed content/,
+    title: 'Load every resource over HTTPS',
+    description: 'Browsers block or warn about http:// resources on https:// pages',
+    codeSnippet: `<img src="https://cdn.example.com/photo.jpg" alt="…">`,
+    estimatedImpact: 8,
+    category: 'bestPractices',
+  },
+  {
+    match: /DOCTYPE/,
+    title: 'Add a doctype',
+    description: 'Without it the page renders in quirks mode, with inconsistent layout across browsers',
+    codeSnippet: `<!DOCTYPE html>`,
+    estimatedImpact: 5,
+    category: 'bestPractices',
+  },
+  {
+    match: /charset/,
+    title: 'Declare the character encoding',
+    description: 'Put it first in <head> so text never renders garbled',
+    codeSnippet: `<meta charset="UTF-8">`,
+    estimatedImpact: 4,
+    category: 'bestPractices',
+  },
+  {
+    match: /Deprecated HTML/,
+    title: 'Replace deprecated HTML elements',
+    description: 'Use CSS for presentation instead of <font>, <center> and similar tags',
+    codeSnippet: `<p style="text-align: center;">Centered text</p>`,
+    estimatedImpact: 3,
+    category: 'bestPractices',
+  },
+];
+
+// Generic advice for low scores that no specific issue explains.
+const GENERIC_RECOMMENDATIONS = {
+  performance: {
+    title: 'Enable compression and a CDN',
+    description: 'Use Brotli compression and serve static assets from a CDN',
+    codeSnippet: `<!-- Add to .htaccess -->\n<IfModule mod_deflate.c>\n  AddOutputFilterByType DEFLATE text/plain text/html\n</IfModule>`,
+    estimatedImpact: 8,
+  },
+  accessibility: {
+    title: 'Ensure keyboard accessibility',
+    description: 'Make all interactive elements focusable and operable with a keyboard',
+    codeSnippet: `<button type="button">Use real buttons for actions</button>`,
+    estimatedImpact: 5,
+  },
+  seo: {
+    title: 'Implement structured data',
+    description: 'Add Schema.org markup for better search visibility',
+    codeSnippet: `<script type="application/ld+json">{"@context": "https://schema.org", "@type": "WebPage"}</script>`,
+    estimatedImpact: 6,
+  },
+  bestPractices: {
+    title: 'Check the browser console for errors',
+    description: 'Console errors and deprecated APIs lower the Best Practices score',
+    codeSnippet: `// Open DevTools → Console and fix reported errors`,
+    estimatedImpact: 4,
+  },
+};
+const GENERIC_THRESHOLDS = { performance: 70, accessibility: 80, seo: 80, bestPractices: 85 };
+
 function generateSmartRecommendations(issues, metrics) {
   const recommendations = [];
-
-  // Performance recommendations (prioritized by impact)
-  if (metrics.performance < 70) {
-    if (issues.some(i => i.includes('LCP'))) {
-      recommendations.push({
-        title: 'Optimize hero images for faster LCP',
-        description: 'Serve the hero image as WebP/AVIF and preload it. Do not lazy-load the LCP image itself.',
-        codeSnippet: `<link rel="preload" as="image" href="hero.webp">\n<img src="hero.webp" fetchpriority="high" alt="Hero image">`,
-        estimatedImpact: 15,
-        category: 'performance',
-      });
-    }
-    if (issues.some(i => i.includes('Layout Shift'))) {
-      recommendations.push({
-        title: 'Fix layout shifts with explicit dimensions',
-        description: 'Add width and height attributes to prevent Cumulative Layout Shift',
-        codeSnippet: `<img src="image.jpg" width="800" height="600" alt="Image">`,
-        estimatedImpact: 10,
-        category: 'performance',
-      });
-    }
-    if (issues.some(i => i.includes('Blocking'))) {
-      recommendations.push({
-        title: 'Defer non-critical JavaScript',
-        description: 'Long main-thread tasks delay interaction. Defer scripts that are not needed for first render.',
-        codeSnippet: `<script src="app.js" defer></script>`,
-        estimatedImpact: 12,
-        category: 'performance',
-      });
-    }
-    if (recommendations.length === 0) {
-      recommendations.push({
-        title: 'Enable compression and CDN',
-        description: 'Use Brotli compression and serve assets from a CDN',
-        codeSnippet: `<!-- Add to .htaccess -->\n<IfModule mod_deflate.c>\n  AddOutputFilterByType DEFLATE text/plain\n  AddOutputFilterByType DEFLATE text/html\n</IfModule>`,
-        estimatedImpact: 8,
-        category: 'performance',
-      });
+  for (const { match, ...rec } of RECOMMENDATION_RULES) {
+    if (issues.some(issue => match.test(issue))) recommendations.push(rec);
+  }
+  for (const [category, threshold] of Object.entries(GENERIC_THRESHOLDS)) {
+    const covered = recommendations.some(r => r.category === category);
+    if (!covered && metrics[category] < threshold) {
+      recommendations.push({ ...GENERIC_RECOMMENDATIONS[category], category });
     }
   }
-
-  // Accessibility recommendations
-  if (metrics.accessibility < 80) {
-    if (issues.some(i => i.includes('Contrast'))) {
-      recommendations.push({
-        title: 'Improve color contrast ratios',
-        description: 'Ensure text meets WCAG AA standards (4.5:1 ratio)',
-        codeSnippet: `<p style="color: #000000; background: #ffffff;">High contrast text</p>`,
-        estimatedImpact: 20,
-        category: 'accessibility',
-      });
-    }
-    if (issues.some(i => i.includes('Alt Text'))) {
-      recommendations.push({
-        title: 'Add descriptive alt text to images',
-        description: 'Provide meaningful alternatives for screen readers',
-        codeSnippet: `<img src="photo.jpg" alt="A cat playing with a ball of yarn">`,
-        estimatedImpact: 15,
-        category: 'accessibility',
-      });
-    }
-    if (issues.some(i => i.includes('ARIA'))) {
-      recommendations.push({
-        title: 'Add ARIA labels for better navigation',
-        description: 'Give icon-only buttons, links and form fields an accessible name',
-        codeSnippet: `<button aria-label="Close menu">×</button>`,
-        estimatedImpact: 10,
-        category: 'accessibility',
-      });
-    }
-    if (recommendations.filter(r => r.category === 'accessibility').length === 0) {
-      recommendations.push({
-        title: 'Ensure keyboard accessibility',
-        description: 'Make all interactive elements focusable and operable',
-        codeSnippet: `<button type="button">Use real buttons for actions</button>`,
-        estimatedImpact: 5,
-        category: 'accessibility',
-      });
-    }
-  }
-
-  // SEO recommendations
-  if (metrics.seo < 80) {
-    recommendations.push({
-      title: 'Add meta descriptions',
-      description: 'Create unique, compelling descriptions for each page',
-      codeSnippet: `<meta name="description" content="Brief page summary here">`,
-      estimatedImpact: 10,
-      category: 'seo',
-    });
-    recommendations.push({
-      title: 'Implement structured data',
-      description: 'Add Schema.org markup for better search visibility',
-      codeSnippet: `<script type="application/ld+json">{"@context": "https://schema.org", "@type": "WebPage"}</script>`,
-      estimatedImpact: 8,
-      category: 'seo',
-    });
-  }
-
-  // Best Practices
-  if (metrics.bestPractices < 85) {
-    if (issues.some(i => i.includes('HTTPS'))) {
-      recommendations.push({
-        title: 'Enforce HTTPS everywhere',
-        description: 'Redirect all HTTP traffic to HTTPS',
-        codeSnippet: `<!-- Add to .htaccess -->\nRewriteEngine On\nRewriteCond %{HTTPS} off\nRewriteRule ^(.*)$ https://%{HTTP_HOST}%{REQUEST_URI} [L,R=301]`,
-        estimatedImpact: 5,
-        category: 'bestPractices',
-      });
-    } else {
-      recommendations.push({
-        title: 'Add responsive viewport meta tag',
-        description: 'Ensure proper mobile rendering',
-        codeSnippet: `<meta name="viewport" content="width=device-width, initial-scale=1.0">`,
-        estimatedImpact: 3,
-        category: 'bestPractices',
-      });
-    }
-  }
-
-  return recommendations.slice(0, 5);
+  return recommendations.sort((a, b) => b.estimatedImpact - a.estimatedImpact).slice(0, 6);
 }
 
 // Past audits for a URL, oldest first
@@ -557,10 +682,19 @@ if (require.main === module) {
   app.listen(PORT, () => {
     console.log(`🚀 AI UX Auditor running on http://localhost:${PORT}`);
     console.log(`💡 AI Mode: ${OPENAI_API_KEY ? `OpenAI (${OPENAI_MODEL})` : 'Smart Recommendations (no API key)'}`);
+    const engineText = {
+      auto: process.env.PAGESPEED_API_KEY
+        ? 'PageSpeed Insights → local Lighthouse → HTML quick scan'
+        : 'local Lighthouse → HTML quick scan (no PAGESPEED_API_KEY)',
+      pagespeed: 'PageSpeed Insights only',
+      local: 'local Lighthouse only',
+      static: 'HTML quick scan only',
+    }[AUDIT_ENGINE];
+    console.log(`🔍 Audit engine: ${engineText}`);
     if (!OPENAI_API_KEY || !process.env.PAGESPEED_API_KEY) {
       console.log('🔧 Optional: Set OPENAI_API_KEY and PAGESPEED_API_KEY in .env for enhanced features');
     }
   });
 }
 
-module.exports = { app, extractMetrics, history };
+module.exports = { app, extractMetrics, generateSmartRecommendations, history };
