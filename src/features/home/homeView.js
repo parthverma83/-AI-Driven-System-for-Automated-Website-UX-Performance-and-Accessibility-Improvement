@@ -299,7 +299,7 @@ function renderSourceNotice(result) {
   if (result.source === 'static') {
     return `
       <div class="source-notice source-notice--warn" role="status">
-        <strong>Quick scan.</strong> Lighthouse could not run, so these scores come from checks of the page's HTML.
+        <strong>Quick scan.</strong> Lighthouse was not used for this audit, so these scores come from checks of the page's HTML.
         Accessibility, SEO and best-practice issues are real findings; the performance score is
         <em>estimated from page structure</em>, not measured. Results are not saved to history.
       </div>`;
