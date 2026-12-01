@@ -153,6 +153,7 @@ function _validateResponse(data) {
     metrics:         data.metrics || {},
     issues,
     recommendations,
-    url:             data.url || 'unknown'
+    url:             data.url || 'unknown',
+    estimated:       data.estimated === true,
   };
 }

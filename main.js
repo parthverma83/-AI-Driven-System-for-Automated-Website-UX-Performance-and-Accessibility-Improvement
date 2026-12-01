@@ -7,6 +7,7 @@
 import { renderHome }       from './src/features/home/homeView.js';
 import { initHomeEvents }   from './src/features/home/homeEvents.js';
 import { initReportEvents } from './src/features/report/reportEvents.js';
+import { escapeHtml }       from './src/core/escape.js';
 
 /* ─────────────────────────────────────────
    boot()
@@ -33,8 +34,8 @@ function showGlobalError(message, stack) {
   banner.style.lineHeight = '1.4';
 
   banner.innerHTML = `
-    <strong>App error:</strong> ${message}
-    <div style="margin-top: 6px; font-size: 12px; opacity: 0.9;">${stack || ''}</div>
+    <strong>App error:</strong> ${escapeHtml(message)}
+    <div style="margin-top: 6px; font-size: 12px; opacity: 0.9;">${escapeHtml(stack)}</div>
     <button id="global-error-close" style="margin-top:8px;padding:4px 8px;border:none;border-radius:4px;cursor:pointer;background:rgba(255,255,255,0.15);color:white;">Dismiss</button>
   `;
 

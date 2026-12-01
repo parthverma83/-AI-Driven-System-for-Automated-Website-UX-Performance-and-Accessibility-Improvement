@@ -1,6 +1,6 @@
 # AI UX Auditor - Task Completion Plan
 
-Current Working Directory: c:/Users/Parth/OneDrive/Desktop/-AI-Driven-System-for-Automated-Website-UX-Performance-and-Accessibility-Improvement-frontend-structure
+Project root: this repository.
 
 ## Plan Summary
 Fix API mismatch in HTML improver + add selective improvements as top priorities to complete 'solve this'.

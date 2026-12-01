@@ -13,15 +13,15 @@ export const CONFIG = {
 
   /* ── API ── */
   API: {
-    ENDPOINT:       'http://localhost:5000/analyze',  // your backend
+    ENDPOINT:       '/analyze',  // served by server.js on the same origin
     METHOD:         'POST',
-    TIMEOUT_MS:     15000,
+    TIMEOUT_MS:     75000,       // PageSpeed audits often take 20–60s
     MOCK_DELAY_MS:  1800,   // Simulated latency in demo mode
     USE_MOCK:       false,   // Flip to false when real backend is ready
   },
 
   /* ── API Base URL (for all endpoints) ── */
-  API_BASE_URL: 'http://localhost:8000',
+  API_BASE_URL: '',  // same origin as the page; set a full URL only if the backend is hosted elsewhere
 
   /* ── Score thresholds ── */
   SCORE: {

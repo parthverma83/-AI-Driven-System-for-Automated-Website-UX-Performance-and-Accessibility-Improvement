@@ -6,6 +6,7 @@
    ========================================= */
 
 import { CONFIG } from '../../core/config.js';
+import { escapeHtml } from '../../core/escape.js';
 
 /* ─────────────────────────────────────────
    renderHome(app)
@@ -115,8 +116,12 @@ export function renderReport(app, result) {
 
     <!-- Results page -->
     <section class="page">
-      <section class="results-region" data-url="${result.url}">
+      <section class="results-region" data-url="${escapeHtml(result.url)}">
         <div class="container">
+          ${result.estimated ? `
+          <div class="estimate-notice" role="status" style="margin-bottom: 24px; padding: 12px 16px; border: 1px solid #f59e0b; border-radius: 8px; color: #f59e0b; background: rgba(245, 158, 11, 0.08);">
+            <strong>Estimated scores.</strong> Live PageSpeed analysis was unavailable (rate limit), so these numbers are not measurements of this site. Add a PAGESPEED_API_KEY to the server's .env for real results.
+          </div>` : ''}
           <!-- Metrics Grid -->
           <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 16px; margin-bottom: 32px;">
             <details class="metric-card">
@@ -128,7 +133,7 @@ export function renderReport(app, result) {
               </summary>
               <div class="metric-details">
                 <p>Lighthouse performance score measures how well your site loads and renders.</p>
-                <p><strong>Key metrics:</strong> LCP, FID, CLS</p>
+                <p><strong>Key metrics:</strong> LCP, TBT, CLS</p>
               </div>
             </details>
             <details class="metric-card">
@@ -187,7 +192,7 @@ export function renderReport(app, result) {
                   <span class="badge badge--accent">${issues.length}</span>
                 </div>
                 <ul class="issues-list">
-                  ${issues.map(issue => `<li class="issue-item"><span class="issue-icon">⚠️</span><span>${issue}</span></li>`).join('')}
+                  ${issues.map(issue => `<li class="issue-item"><span class="issue-icon">⚠️</span><span>${escapeHtml(issue)}</span></li>`).join('')}
                 </ul>
               </div>
 
@@ -210,24 +215,24 @@ export function renderReport(app, result) {
                       return `
                         <li class="rec-item rec-item--detailed">
                           <div class="rec-header">
-                            <h4 class="rec-header__title">${rec.title}</h4>
+                            <h4 class="rec-header__title">${escapeHtml(rec.title)}</h4>
                             <div class="rec-header__meta">
-                              <span class="rec-header__impact">+${rec.estimatedImpact} pts</span>
-                              <span class="rec-header__category">${rec.category}</span>
+                              <span class="rec-header__impact">+${Number(rec.estimatedImpact) || 0} pts</span>
+                              <span class="rec-header__category">${escapeHtml(rec.category)}</span>
                             </div>
                           </div>
-                          <p class="rec-description">${rec.description}</p>
+                          <p class="rec-description">${escapeHtml(rec.description)}</p>
                           <div class="rec-actions">
                             <button class="btn-copy" data-code="${encodeURIComponent(rec.codeSnippet)}">Copy Code</button>
-                            <button class="btn-apply" data-code="${encodeURIComponent(rec.codeSnippet)}" data-title="${rec.title}">Apply Fix</button>
+                            <button class="btn-apply" data-code="${encodeURIComponent(rec.codeSnippet)}" data-title="${escapeHtml(rec.title)}">Apply Fix</button>
                           </div>
                           <div class="rec-code">
                             <div class="rec-code__header">
                               <span>Code Snippet</span>
-                              <span>${rec.category}</span>
+                              <span>${escapeHtml(rec.category)}</span>
                             </div>
                             <div class="rec-code__content">
-                              <code>${(rec.codeSnippet || "").replace(/</g, '&lt;').replace(/>/g, '&gt;')}</code>
+                              <code>${escapeHtml(rec.codeSnippet)}</code>
                             </div>
                           </div>
                         </li>
