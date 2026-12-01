@@ -120,12 +120,13 @@ The API response says which engine ran in `source` (`pagespeed`, `lighthouse-loc
 1. Click the button and sign in to Render with GitHub.
 2. Confirm the service from `render.yaml` and click **Apply**. The first build takes about 5–10 minutes.
 3. Open the `https://….onrender.com` URL Render shows.
-4. *(Recommended)* In the service's **Environment** tab, add `PAGESPEED_API_KEY` for full Lighthouse results. Optionally add `OPENAI_API_KEY`.
+4. *(Recommended)* In the service's **Environment** tab, add `PAGESPEED_API_KEY` for full Lighthouse results. Optionally add `OPENAI_API_KEY` to turn on AI summaries.
 
 About the free plan:
 - Audits use PageSpeed Insights, falling back to the HTML quick scan (`AUDIT_ENGINE=pagespeed,static`). Its CPU is too slow to run a browser: a local Lighthouse audit there takes over 90 seconds. A paid plan can use `AUDIT_ENGINE=auto`.
 - The service sleeps after 15 minutes without visits; the next visit takes about a minute to wake it.
 - The disk is temporary, so audit history resets on every redeploy or restart.
+- Ollama cannot run there (`AI_PROVIDER=openai`), so the AI summary appears only when `OPENAI_API_KEY` is set. Without it, everything else works and the AI card is hidden.
 
 GitHub Pages (if enabled for this repo) can only show the static frontend; audits need this server.
 

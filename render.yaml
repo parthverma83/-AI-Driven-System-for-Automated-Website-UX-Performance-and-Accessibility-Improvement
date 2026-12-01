@@ -15,3 +15,11 @@ services:
       # HTML quick scan. On a paid plan, "auto" also enables local Lighthouse.
       - key: AUDIT_ENGINE
         value: pagespeed,static
+      - key: PAGESPEED_API_KEY
+        sync: false
+      # There is no Ollama server on Render, so AI summaries use OpenAI and
+      # stay off until OPENAI_API_KEY is set in the dashboard.
+      - key: AI_PROVIDER
+        value: openai
+      - key: OPENAI_API_KEY
+        sync: false
