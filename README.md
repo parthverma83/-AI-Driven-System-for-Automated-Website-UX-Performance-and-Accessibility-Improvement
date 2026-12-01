@@ -62,7 +62,8 @@ docker run -p 8000:8000 --env-file .env ai-ux-auditor
 | Variable | Default | Purpose |
 |---|---|---|
 | `PORT` | `8000` | Port the server listens on |
-| `AUDIT_ENGINE` | `auto` | `auto`, `pagespeed`, `local` or `static` (see [Audit engines](#-audit-engines)) |
+| `AUDIT_ENGINE` | `auto` | `auto`, one engine, or an ordered list such as `pagespeed,static` (see [Audit engines](#-audit-engines)) |
+| `TRUST_PROXY` | *(off)* | Set to `1` behind a hosting load balancer so rate limits apply per visitor |
 | `CHROME_PATH` | *(auto-detected)* | Browser used for local Lighthouse |
 | `OPENAI_MODEL` | `gpt-4o-mini` | Model used to rewrite recommendations |
 | `ALLOWED_ORIGINS` | *(none)* | Comma-separated origins allowed to call the API cross-origin. Not needed when using the bundled frontend |
@@ -95,9 +96,27 @@ With the default `AUDIT_ENGINE=auto`, each audit uses the first engine that work
 | 2 | **Local Lighthouse** | Chrome or Edge is installed | Same Lighthouse audit, run in a headless browser on this machine (about 10–30 s). Performance depends on the machine's speed |
 | 3 | **HTML quick scan** | Neither of the above worked | Real checks of the page's HTML (alt text, labels, headings, title, meta tags, HTTPS, doctype, mixed content…). Performance is *estimated* from page structure, so the report labels it and the result is not saved to history |
 
-The API response says which engine ran in `source` (`pagespeed`, `lighthouse-local` or `static`). Set `AUDIT_ENGINE` to force one engine with no fallback.
+The API response says which engine ran in `source` (`pagespeed`, `lighthouse-local` or `static`).
 
-> **Note on local Lighthouse:** the browser loads the audited page and everything it links to. The server checks that the URL's host is public before starting, but redirects or resources inside the page are loaded by the browser directly. That is fine on your own machine; on a shared server, prefer `PAGESPEED_API_KEY` or `AUDIT_ENGINE=static`.
+`AUDIT_ENGINE` can also be an ordered list: each engine falls back to the next if it fails, e.g. `pagespeed,static` for small cloud servers where a local browser is too slow. A single engine (e.g. `static`) means no fallback.
+
+> **Local Lighthouse and internal addresses:** all of the browser's traffic (the page, redirects and every resource it loads) goes through a built-in filtering proxy that refuses localhost, private networks and cloud metadata addresses, so a page cannot use the server's browser to reach internal services.
+
+## ☁️ Deploy (free)
+
+[![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/parthverma83/-AI-Driven-System-for-Automated-Website-UX-Performance-and-Accessibility-Improvement)
+
+1. Click the button and sign in to Render with GitHub.
+2. Confirm the service from `render.yaml` and click **Apply**. The first build takes about 5–10 minutes.
+3. Open the `https://….onrender.com` URL Render shows.
+4. *(Recommended)* In the service's **Environment** tab, add `PAGESPEED_API_KEY` for full Lighthouse results. Optionally add `OPENAI_API_KEY`.
+
+About the free plan:
+- Audits use PageSpeed Insights, falling back to the HTML quick scan (`AUDIT_ENGINE=pagespeed,static`). Its CPU is too slow to run a browser: a local Lighthouse audit there takes over 90 seconds. A paid plan can use `AUDIT_ENGINE=auto`.
+- The service sleeps after 15 minutes without visits; the next visit takes about a minute to wake it.
+- The disk is temporary, so audit history resets on every redeploy or restart.
+
+GitHub Pages (if enabled for this repo) can only show the static frontend; audits need this server.
 
 ## 📊 How It Works
 

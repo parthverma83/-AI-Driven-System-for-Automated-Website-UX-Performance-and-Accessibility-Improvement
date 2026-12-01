@@ -27,14 +27,35 @@ const PAGESPEED_TIMEOUT_MS = 60 * 1000;
 
 const STRATEGIES = new Set(['mobile', 'desktop']);
 
-// Which audit engine to use:
-//   auto      (default) PageSpeed if PAGESPEED_API_KEY is set, else local
-//             Lighthouse, falling back to the HTML-only quick scan
-//   pagespeed | local | static   force one engine (no fallback)
-const AUDIT_ENGINE = (process.env.AUDIT_ENGINE || 'auto').toLowerCase();
-const ENGINES = new Set(['auto', 'pagespeed', 'local', 'static']);
-if (!ENGINES.has(AUDIT_ENGINE)) {
-  throw new Error(`AUDIT_ENGINE must be one of: ${[...ENGINES].join(', ')}`);
+// Which audit engine(s) to use, in order. Each engine falls back to the next
+// one if it fails; the last one's error is returned to the user.
+//   auto (default)   pagespeed,local,static  if PAGESPEED_API_KEY is set,
+//                    otherwise local,static
+//   a list           e.g. "pagespeed,static" (good for small cloud servers
+//                    where a local browser is too slow)
+//   a single engine  e.g. "static": that engine only, no fallback
+const ENGINE_LABELS = {
+  pagespeed: 'PageSpeed Insights',
+  local: 'local Lighthouse',
+  static: 'HTML quick scan',
+};
+
+function parseEngines(value) {
+  const v = String(value || 'auto').toLowerCase().trim();
+  if (v === 'auto') return null; // resolved per request: depends on the API key
+  const list = v.split(',').map(s => s.trim()).filter(Boolean);
+  const valid = list.length > 0 && list.every(e => e in ENGINE_LABELS) && new Set(list).size === list.length;
+  if (!valid) {
+    throw new Error(`AUDIT_ENGINE must be "auto" or a comma-separated list of: ${Object.keys(ENGINE_LABELS).join(', ')}`);
+  }
+  return list;
+}
+
+const CONFIGURED_ENGINES = parseEngines(process.env.AUDIT_ENGINE);
+
+function engineOrder() {
+  if (CONFIGURED_ENGINES) return CONFIGURED_ENGINES;
+  return process.env.PAGESPEED_API_KEY ? ['pagespeed', 'local', 'static'] : ['local', 'static'];
 }
 
 const history = createHistoryStore(
@@ -42,6 +63,14 @@ const history = createHistoryStore(
 );
 
 const app = express();
+
+// Behind a hosting load balancer (Render, Railway, …) every request arrives
+// from the balancer's address. TRUST_PROXY (number of proxy hops, usually 1)
+// makes Express use the visitor's real IP, so rate limits are per visitor.
+if (process.env.TRUST_PROXY) {
+  const hops = process.env.TRUST_PROXY;
+  app.set('trust proxy', /^\d+$/.test(hops) ? Number(hops) : hops);
+}
 
 // CORS: the frontend is served by this same server, so cross-origin access is
 // off unless explicitly allowed (comma-separated list in ALLOWED_ORIGINS).
@@ -208,30 +237,37 @@ async function getLighthouseData(url, strategy = 'mobile') {
 // Run the configured audit engine(s). Returns
 // { source: 'pagespeed' | 'lighthouse-local' | 'static', metrics, issues, vitals }
 async function runAudit(url, strategy) {
-  const usePageSpeed = AUDIT_ENGINE === 'pagespeed' || (AUDIT_ENGINE === 'auto' && process.env.PAGESPEED_API_KEY);
-  const useLocal = AUDIT_ENGINE === 'local' || AUDIT_ENGINE === 'auto';
-
-  if (usePageSpeed) {
+  const order = engineOrder();
+  for (let i = 0; i < order.length; i++) {
     try {
-      return { source: 'pagespeed', ...extractMetrics(await getLighthouseData(url, strategy)) };
+      return await ENGINE_RUNNERS[order[i]](url, strategy);
     } catch (error) {
-      if (AUDIT_ENGINE === 'pagespeed') throw error;
-      console.warn(`⚠️  PageSpeed failed (${error.message}); trying local Lighthouse`);
+      // Problems with the URL itself (bad host, HTTP error page) won't be
+      // fixed by another engine, so report them straight away.
+      if (error instanceof UserError || i === order.length - 1) throw error;
+      console.warn(`⚠️  ${ENGINE_LABELS[order[i]]} failed (${error.message}); trying ${ENGINE_LABELS[order[i + 1]]}`);
     }
   }
+  throw new Error('No audit engine configured');
+}
 
-  if (useLocal) {
-    try {
-      // The browser does its own DNS lookups, so check the host up front.
-      await assertPublicHostname(new URL(url).hostname);
-      const lhr = await runLocalLighthouse(url, strategy);
-      return { source: 'lighthouse-local', ...extractMetrics({ lighthouseResult: lhr }) };
-    } catch (error) {
-      if (error instanceof UserError || AUDIT_ENGINE === 'local') throw error;
-      console.warn(`⚠️  Local Lighthouse unavailable (${error.message}); using HTML quick scan`);
-    }
-  }
+const ENGINE_RUNNERS = {
+  async pagespeed(url, strategy) {
+    return { source: 'pagespeed', ...extractMetrics(await getLighthouseData(url, strategy)) };
+  },
 
+  async local(url, strategy) {
+    // The browser does its own DNS lookups, so check the host up front
+    // (its traffic also goes through the egress proxy).
+    await assertPublicHostname(new URL(url).hostname);
+    const lhr = await runLocalLighthouse(url, strategy);
+    return { source: 'lighthouse-local', ...extractMetrics({ lighthouseResult: lhr }) };
+  },
+
+  static: staticEngine,
+};
+
+async function staticEngine(url) {
   const page = await fetchPublicPage(url, {
     maxBytes: 5 * MAX_HTML_BYTES,
     timeoutMs: 15000,
@@ -682,19 +718,15 @@ if (require.main === module) {
   app.listen(PORT, () => {
     console.log(`🚀 AI UX Auditor running on http://localhost:${PORT}`);
     console.log(`💡 AI Mode: ${OPENAI_API_KEY ? `OpenAI (${OPENAI_MODEL})` : 'Smart Recommendations (no API key)'}`);
-    const engineText = {
-      auto: process.env.PAGESPEED_API_KEY
-        ? 'PageSpeed Insights → local Lighthouse → HTML quick scan'
-        : 'local Lighthouse → HTML quick scan (no PAGESPEED_API_KEY)',
-      pagespeed: 'PageSpeed Insights only',
-      local: 'local Lighthouse only',
-      static: 'HTML quick scan only',
-    }[AUDIT_ENGINE];
-    console.log(`🔍 Audit engine: ${engineText}`);
+    const order = engineOrder();
+    console.log(`🔍 Audit engine: ${order.map(e => ENGINE_LABELS[e]).join(' → ')}`);
+    if (order.includes('pagespeed') && !process.env.PAGESPEED_API_KEY) {
+      console.log('   (no PAGESPEED_API_KEY: Google rejects most keyless requests, so expect fallbacks)');
+    }
     if (!OPENAI_API_KEY || !process.env.PAGESPEED_API_KEY) {
       console.log('🔧 Optional: Set OPENAI_API_KEY and PAGESPEED_API_KEY in .env for enhanced features');
     }
   });
 }
 
-module.exports = { app, extractMetrics, generateSmartRecommendations, history };
+module.exports = { app, extractMetrics, generateSmartRecommendations, parseEngines, history };

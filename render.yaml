@@ -1,0 +1,17 @@
+# Render Blueprint: https://render.com/docs/blueprint-spec
+# Deploy with the "Deploy to Render" button in the README.
+services:
+  - type: web
+    name: ai-ux-auditor
+    runtime: docker
+    plan: free
+    healthCheckPath: /
+    envVars:
+      # Render's load balancer is one proxy hop; lets rate limits see real visitor IPs
+      - key: TRUST_PROXY
+        value: "1"
+      # The free plan's CPU is too slow for a local browser, so use PageSpeed
+      # Insights (add PAGESPEED_API_KEY in the dashboard) and fall back to the
+      # HTML quick scan. On a paid plan, "auto" also enables local Lighthouse.
+      - key: AUDIT_ENGINE
+        value: pagespeed,static

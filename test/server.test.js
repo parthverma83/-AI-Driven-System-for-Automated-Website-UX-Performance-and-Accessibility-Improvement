@@ -156,3 +156,16 @@ test('every reported issue gets a recommendation, even when scores are high', ()
   const generic = generateSmartRecommendations([], { performance: 40, accessibility: 95, seo: 95, bestPractices: 95 });
   assert.deepEqual(generic.map(r => r.category), ['performance'], 'low score with no specific issue gets generic advice');
 });
+
+test('AUDIT_ENGINE accepts auto, a single engine, or an ordered list', () => {
+  const { parseEngines } = require('../server');
+  assert.equal(parseEngines(undefined), null);
+  assert.equal(parseEngines('auto'), null);
+  assert.deepEqual(parseEngines('static'), ['static']);
+  assert.deepEqual(parseEngines(' PageSpeed , static '), ['pagespeed', 'static']);
+  assert.equal(parseEngines(''), null, 'empty setting means auto');
+  assert.deepEqual(parseEngines('static,'), ['static'], 'trailing comma is harmless');
+  for (const bad of ['lighthouse', 'pagespeed,pagespeed', 'pagespeed,lighthouse']) {
+    assert.throws(() => parseEngines(bad), /AUDIT_ENGINE/, bad);
+  }
+});
