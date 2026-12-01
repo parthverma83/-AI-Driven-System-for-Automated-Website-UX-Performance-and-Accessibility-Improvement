@@ -24,11 +24,32 @@ import { fetchMock } from './mockData.js';
 
    Throws a descriptive Error on failure.
    ───────────────────────────────────────── */
-export async function analyzeUrl(url) {
+export async function analyzeUrl(url, strategy = 'mobile') {
   if (CONFIG.API.USE_MOCK) {
     return fetchMock(url);
   }
-  return _fetchReal(url);
+  return _fetchReal(url, strategy);
+}
+
+/* ─────────────────────────────────────────
+   fetchHistory(url, strategy)
+   Returns past audits for a URL, oldest first:
+   [{ timestamp, score, metrics }]
+   Resolves to [] if history is unavailable.
+   ───────────────────────────────────────── */
+export async function fetchHistory(url, strategy = 'mobile') {
+  if (CONFIG.API.USE_MOCK) return [];
+  try {
+    const params = new URLSearchParams({ url, strategy });
+    const response = await fetch(`${CONFIG.API_BASE_URL}/history?${params}`);
+    if (!response.ok) return [];
+    const data = await response.json();
+    return Array.isArray(data?.entries)
+      ? data.entries.filter(e => Number.isFinite(e?.timestamp) && Number.isFinite(e?.score))
+      : [];
+  } catch {
+    return [];
+  }
 }
 
 /* ─────────────────────────────────────────
@@ -37,7 +58,7 @@ export async function analyzeUrl(url) {
    Applies a timeout, validates the response
    shape, and normalises the data.
    ───────────────────────────────────────── */
-async function _fetchReal(url) {
+async function _fetchReal(url, strategy) {
   const controller = new AbortController();
   const timeoutId  = setTimeout(
     () => controller.abort(),
@@ -50,7 +71,7 @@ async function _fetchReal(url) {
     response = await fetch(CONFIG.API.ENDPOINT, {
       method:  CONFIG.API.METHOD,
       headers: { 'Content-Type': 'application/json' },
-      body:    JSON.stringify({ url }),
+      body:    JSON.stringify({ url, strategy }),
       signal:  controller.signal,
     });
   } catch (err) {
@@ -65,12 +86,25 @@ async function _fetchReal(url) {
   // HTTP-level error
   if (!response.ok) {
     let message = `Server error (${response.status}).`;
+    let fallbackData = null;
     try {
       const body = await response.json();
       if (body?.error) message = body.error;
+      // If server provides fallback data despite error, use it
+      if (body?.data) fallbackData = body.data;
     } catch {
       // ignore JSON parse failure on error responses
     }
+    
+    // If we have fallback data from the server, validate and return it
+    if (fallbackData) {
+      try {
+        return _validateResponse(fallbackData);
+      } catch {
+        // If fallback validation fails, throw original error
+      }
+    }
+    
     throw new Error(message);
   }
 
@@ -90,6 +124,8 @@ async function _fetchReal(url) {
    _validateResponse(data)
    Ensures the response has the expected
    shape and coerces types where safe.
+   Handles both legacy string and new object
+   recommendation formats.
    Throws if the response is unusable.
    ───────────────────────────────────────── */
 function _validateResponse(data) {
@@ -106,13 +142,45 @@ function _validateResponse(data) {
     ? data.issues.filter(i => typeof i === 'string')
     : [];
 
-  const recommendations = Array.isArray(data.recommendations)
-    ? data.recommendations.filter(r => typeof r === 'string')
-    : [];
+  // Handle both legacy string recommendations and new object recommendations
+  let recommendations = [];
+  if (Array.isArray(data.recommendations)) {
+    recommendations = data.recommendations.map(r => {
+      if (typeof r === 'string') {
+        // Legacy format: convert string to object
+        return {
+          title: r,
+          description: r,
+          codeSnippet: '',
+          estimatedImpact: 5,
+          category: 'general'
+        };
+      } else if (r && typeof r === 'object') {
+        // New format: ensure all required fields exist
+        return {
+          title: r.title || 'Unknown Issue',
+          description: r.description || 'No description',
+          codeSnippet: r.codeSnippet || '',
+          estimatedImpact: Number(r.estimatedImpact) || 5,
+          category: r.category || 'general'
+        };
+      }
+      return null;
+    }).filter(r => r !== null);
+  }
 
   return {
     score:           Math.round(score),
+    metrics:         data.metrics || {},
     issues,
     recommendations,
+    url:             data.url || 'unknown',
+    estimated:       data.estimated === true,
+    source:          ['pagespeed', 'lighthouse-local', 'static'].includes(data.source) ? data.source : 'pagespeed',
+    strategy:        data.strategy === 'desktop' ? 'desktop' : 'mobile',
+    auditedAt:       typeof data.auditedAt === 'string' ? data.auditedAt : null,
+    vitals:          Array.isArray(data.vitals)
+      ? data.vitals.filter(v => v && typeof v.id === 'string' && typeof v.value === 'string')
+      : [],
   };
 }

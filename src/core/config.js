@@ -8,17 +8,20 @@
 export const CONFIG = {
 
   /* ── App meta ── */
-  APP_NAME:    'AI UX Auditor',
+  APP_NAME:    'UX DevTools',
   APP_VERSION: '1.0.0',
 
   /* ── API ── */
   API: {
-    ENDPOINT:       '/analyze',
+    ENDPOINT:       '/analyze',  // served by server.js on the same origin
     METHOD:         'POST',
-    TIMEOUT_MS:     15000,
+    TIMEOUT_MS:     150000,      // Lighthouse audits take 15–60s, plus time queued behind other audits
     MOCK_DELAY_MS:  1800,   // Simulated latency in demo mode
-    USE_MOCK:       true,   // Flip to false when real backend is ready
+    USE_MOCK:       false,   // Flip to false when real backend is ready
   },
+
+  /* ── API Base URL (for all endpoints) ── */
+  API_BASE_URL: '',  // same origin as the page; set a full URL only if the backend is hosted elsewhere
 
   /* ── Score thresholds ── */
   SCORE: {
