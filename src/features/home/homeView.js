@@ -1,159 +1,272 @@
 /* =========================================
    features/home/homeView.js
-   Renders the home page UI:
-   header, hero section, and URL input card.
-   Pure rendering — no event logic here.
+   Home view rendering functions.
+   Renders the initial home UI and the
+   audit results report view.
    ========================================= */
 
 import { CONFIG } from '../../core/config.js';
 
 /* ─────────────────────────────────────────
-   renderHome(container)
-   Injects the full home view HTML into
-   the given container element.
+   renderHome(app)
+   Renders the initial home view into #app.
+   Includes header, hero, and input card.
    ───────────────────────────────────────── */
-export function renderHome(container) {
-  container.innerHTML = `
-
-    <!-- ── Header ── -->
-    <header class="header">
+export function renderHome(app) {
+  app.innerHTML = `
+    <!-- Header -->
+    <section class="header">
       <div class="container">
         <div class="header__inner">
-
           <div class="logo">
-            <svg class="logo__icon" width="28" height="28" viewBox="0 0 28 28" fill="none">
-              <rect width="28" height="28" rx="8" fill="url(#logoGrad)"/>
-              <path d="M8 14c0-3.314 2.686-6 6-6s6 2.686 6 6"
-                stroke="#fff" stroke-width="2" stroke-linecap="round"/>
-              <circle cx="14" cy="18" r="2.5" fill="#fff"/>
-              <defs>
-                <linearGradient id="logoGrad" x1="0" y1="0" x2="28" y2="28">
-                  <stop offset="0%"   stop-color="#6366f1"/>
-                  <stop offset="100%" stop-color="#8b5cf6"/>
-                </linearGradient>
-              </defs>
+            <svg class="logo__icon" viewBox="0 0 28 28" width="28" height="28">
+              <rect width="28" height="28" rx="8" fill="#6366f1"/>
+              <path d="M8 14c0-3.314 2.686-6 6-6s6 2.686 6 6" stroke="white" stroke-width="2" stroke-linecap="round"/>
+              <circle cx="14" cy="18" r="2.5" fill="white"/>
             </svg>
             <span>${CONFIG.APP_NAME}</span>
           </div>
-
-          <nav class="header__nav">
-            <span class="badge badge--accent">AI-Powered</span>
-          </nav>
-
+          <div class="badge badge--accent">v${CONFIG.APP_VERSION}</div>
         </div>
       </div>
-    </header>
-
-    <!-- ── Hero ── -->
-    <section class="hero container">
-      <div class="hero__eyebrow">
-        <span class="dot dot--pulse"></span>
-        Instant Analysis
-      </div>
-      <h1 class="hero__title">${CONFIG.APP_NAME}</h1>
-      <p class="hero__subtitle">
-        Paste any URL. Get a comprehensive UX audit powered by AI in seconds.
-      </p>
     </section>
 
-    <!-- ── Input card ── -->
-    <div class="input-region container">
-      <div class="input-card">
-
-        <div class="input-card__inner">
-          <div class="input-wrapper">
-
-            <span class="input-icon">
-              <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
-                <circle cx="6.5" cy="6.5" r="5"
-                  stroke="currentColor" stroke-width="1.5"/>
-                <path d="m10.5 10.5 3.5 3.5"
-                  stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
-              </svg>
-            </span>
-
-            <input
-              type="url"
-              id="urlInput"
-              class="url-input"
-              placeholder="${CONFIG.COPY.PLACEHOLDER}"
-              autocomplete="off"
-              spellcheck="false"
-            />
-
-          </div>
-
-          <button id="analyzeBtn" class="btn-primary">
-            <span class="btn__text">${CONFIG.COPY.BTN_IDLE}</span>
-            <span class="btn__icon">
-              <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
-                <path d="M3 8h10M9 4l4 4-4 4"
-                  stroke="currentColor" stroke-width="1.5"
-                  stroke-linecap="round" stroke-linejoin="round"/>
-              </svg>
-            </span>
-            <span class="btn__spinner" aria-hidden="true"></span>
-          </button>
-
+    <!-- Main page -->
+    <section class="page">
+      <section class="hero">
+        <div class="container">
+          <h1>Website Performance & UX Inspector</h1>
+          <p>Inspect any website for performance, accessibility, and UX issues like Chrome DevTools.</p>
         </div>
+      </section>
 
-        <p class="input-hint">${CONFIG.COPY.HINT}</p>
-
-      </div>
-    </div>
-
+      <section class="input-region">
+        <div class="container">
+          <div class="input-card">
+            <div class="input-card__inner">
+              <div class="input-wrapper">
+                <div class="input-icon">
+                  <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2">
+                    <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/>
+                    <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>
+                  </svg>
+                </div>
+                <input class="url-input" id="url-input" type="url" placeholder="${CONFIG.COPY.PLACEHOLDER}" />
+              </div>
+              <button class="btn-primary" id="analyze-btn">
+                <span class="btn__text">${CONFIG.COPY.BTN_IDLE}</span>
+                <div class="btn__spinner" id="btn-spinner"></div>
+              </button>
+            </div>
+            <p class="input-hint">${CONFIG.COPY.HINT}</p>
+          </div>
+        </div>
+      </section>
+    </section>
   `;
 }
 
 /* ─────────────────────────────────────────
-   getUrlInputEl()
-   Returns the URL input DOM element.
-   Called by homeEvents after render.
+   renderReport(app, result)
+   Renders the audit results report view.
+   Replaces the home view with score ring,
+   issues list, recommendations, and PDF
+   download button.
    ───────────────────────────────────────── */
-export function getUrlInputEl() {
-  return document.getElementById('urlInput');
-}
+export function renderReport(app, result) {
+  const { score, issues, recommendations, metrics } = result;
 
-/* ─────────────────────────────────────────
-   getAnalyzeBtnEl()
-   Returns the Analyze button DOM element.
-   Called by homeEvents after render.
-   ───────────────────────────────────────── */
-export function getAnalyzeBtnEl() {
-  return document.getElementById('analyzeBtn');
-}
+  // Use metrics if available, otherwise calculate from score
+  const perf = metrics?.performance || score;
+  const access = metrics?.accessibility || score;
+  const seo = metrics?.seo || score;
+  const best = metrics?.bestPractices || score;
 
-/* ─────────────────────────────────────────
-   setAnalyzeBtnState(loading)
-   Toggles the button between idle and
-   loading state. Disables it while loading.
-   ───────────────────────────────────────── */
-export function setAnalyzeBtnState(loading) {
-  const btn      = getAnalyzeBtnEl();
-  const textEl   = btn?.querySelector('.btn__text');
-  if (!btn) return;
-
-  if (loading) {
-    btn.disabled = true;
-    btn.classList.add('is-loading');
-    if (textEl) textEl.textContent = CONFIG.COPY.BTN_LOADING;
+  // Determine grade and color based on overall score
+  let grade, color;
+  if (score >= 90) {
+    grade = 'Excellent';
+    color = '#22c55e';
+  } else if (score >= 70) {
+    grade = 'Good';
+    color = '#f59e0b';
   } else {
-    btn.disabled = false;
-    btn.classList.remove('is-loading');
-    if (textEl) textEl.textContent = CONFIG.COPY.BTN_IDLE;
+    grade = 'Needs Work';
+    color = '#ef4444';
   }
-}
 
-/* ─────────────────────────────────────────
-   flashInvalidInput()
-   Briefly highlights the input card border
-   red to signal invalid input.
-   ───────────────────────────────────────── */
-export function flashInvalidInput() {
-  const inner = document.querySelector('.input-card__inner');
-  if (!inner) return;
-  inner.style.borderColor = 'rgba(239, 68, 68, 0.6)';
-  setTimeout(() => {
-    inner.style.borderColor = '';
-  }, 1400);
+  app.innerHTML = `
+    <!-- Header -->
+    <section class="header">
+      <div class="container">
+        <div class="header__inner">
+          <div class="logo">
+            <svg class="logo__icon" viewBox="0 0 28 28" width="28" height="28">
+              <rect width="28" height="28" rx="8" fill="#6366f1"/>
+              <path d="M8 14c0-3.314 2.686-6 6-6s6 2.686 6 6" stroke="white" stroke-width="2" stroke-linecap="round"/>
+              <circle cx="14" cy="18" r="2.5" fill="white"/>
+            </svg>
+            <span>AI UX Auditor</span>
+          </div>
+          <div class="badge badge--accent">Audit complete</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Results page -->
+    <section class="page">
+      <section class="results-region" data-url="${result.url}">
+        <div class="container">
+          <!-- Metrics Grid -->
+          <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 16px; margin-bottom: 32px;">
+            <details class="metric-card">
+              <summary class="metric-summary">
+                <div class="metric-header">
+                  <div class="metric-label">Performance</div>
+                  <div class="metric-score" style="color: ${perf >= 70 ? '#22c55e' : perf >= 50 ? '#f59e0b' : '#ef4444'};">${perf}</div>
+                </div>
+              </summary>
+              <div class="metric-details">
+                <p>Lighthouse performance score measures how well your site loads and renders.</p>
+                <p><strong>Key metrics:</strong> LCP, FID, CLS</p>
+              </div>
+            </details>
+            <details class="metric-card">
+              <summary class="metric-summary">
+                <div class="metric-header">
+                  <div class="metric-label">Accessibility</div>
+                  <div class="metric-score" style="color: ${access >= 70 ? '#22c55e' : access >= 50 ? '#f59e0b' : '#ef4444'};">${access}</div>
+                </div>
+              </summary>
+              <div class="metric-details">
+                <p>Ensures your site is usable by people with disabilities.</p>
+                <p><strong>Checks:</strong> Color contrast, alt text, keyboard navigation</p>
+              </div>
+            </details>
+            <details class="metric-card">
+              <summary class="metric-summary">
+                <div class="metric-header">
+                  <div class="metric-label">SEO</div>
+                  <div class="metric-score" style="color: ${seo >= 70 ? '#22c55e' : seo >= 50 ? '#f59e0b' : '#ef4444'};">${seo}</div>
+                </div>
+              </summary>
+              <div class="metric-details">
+                <p>Optimizes your site for search engine visibility.</p>
+                <p><strong>Factors:</strong> Meta tags, structured data, mobile-friendliness</p>
+              </div>
+            </details>
+            <details class="metric-card">
+              <summary class="metric-summary">
+                <div class="metric-header">
+                  <div class="metric-label">Best Practices</div>
+                  <div class="metric-score" style="color: ${best >= 70 ? '#22c55e' : best >= 50 ? '#f59e0b' : '#ef4444'};">${best}</div>
+                </div>
+              </summary>
+              <div class="metric-details">
+                <p>Follows modern web development best practices.</p>
+                <p><strong>Includes:</strong> HTTPS, viewport, security headers</p>
+              </div>
+            </details>
+          </div>
+
+          <!-- Overall Score -->
+          <div style="text-align: center; margin-bottom: 32px;">
+            <div style="display: inline-block; padding: 24px; text-align: center; border: 3px solid ${color}; border-radius: 12px;">
+              <div style="font-size: 48px; font-weight: bold; color: ${color};">${score}</div>
+              <div style="font-size: 16px; color: var(--color-text-muted); margin-top: 4px;">${grade}</div>
+            </div>
+          </div>
+
+          <!-- Issues and recommendations -->
+          <div class="results-grid">
+            <div></div>
+            <div class="results-content">
+              <div class="issues-section">
+                <div class="section-meta">
+                  <h2>Audit Issues</h2>
+                  <span class="badge badge--accent">${issues.length}</span>
+                </div>
+                <ul class="issues-list">
+                  ${issues.map(issue => `<li class="issue-item"><span class="issue-icon">⚠️</span><span>${issue}</span></li>`).join('')}
+                </ul>
+              </div>
+
+              <div class="recommendations-section">
+                <div class="section-meta">
+                  <h2>Actionable Fixes</h2>
+                  <span class="badge badge--accent">${recommendations.length}</span>
+                </div>
+
+                <!-- Tabs: Issues / Patches -->
+                <div class="tab-bar">
+                  <button class="tab-btn tab-btn--active" data-tab="issues">Issues</button>
+                  <button class="tab-btn" data-tab="fixes">Patches</button>
+                </div>
+
+                <div class="tab-content" id="tab-issues">
+                  <ul class="recs-list">
+                    ${recommendations.map((rec, index) => {
+                      const priority = ['🔥 High Impact', '⚡ Medium', '💡 Low'][Math.min(index, 2)];
+                      return `
+                        <li class="rec-item rec-item--detailed">
+                          <div class="rec-header">
+                            <h4 class="rec-header__title">${rec.title}</h4>
+                            <div class="rec-header__meta">
+                              <span class="rec-header__impact">+${rec.estimatedImpact} pts</span>
+                              <span class="rec-header__category">${rec.category}</span>
+                            </div>
+                          </div>
+                          <p class="rec-description">${rec.description}</p>
+                          <div class="rec-actions">
+                            <button class="btn-copy" data-code="${encodeURIComponent(rec.codeSnippet)}">Copy Code</button>
+                            <button class="btn-apply" data-code="${encodeURIComponent(rec.codeSnippet)}" data-title="${rec.title}">Apply Fix</button>
+                          </div>
+                          <div class="rec-code">
+                            <div class="rec-code__header">
+                              <span>Code Snippet</span>
+                              <span>${rec.category}</span>
+                            </div>
+                            <div class="rec-code__content">
+                              <code>${(rec.codeSnippet || "").replace(/</g, '&lt;').replace(/>/g, '&gt;')}</code>
+                            </div>
+                          </div>
+                        </li>
+                      `;
+                    }).join('')}
+                  </ul>
+                </div>
+
+                <div class="tab-content" id="tab-fixes" style="display: none;">
+                  <div class="fixes-actions" style="display:flex; align-items:center; gap:10px; margin-bottom:16px;">
+                    <button id="generate-fix-btn" class="btn-secondary">Generate Fixes</button>
+                    <div class="btn__spinner" id="fix-spinner" style="opacity: 0;"></div>
+                    <span id="fix-status" style="color: var(--color-text-muted); font-size: 12px;"></span>
+                  </div>
+
+                  <div id="diff-view" style="min-height: 360px;">
+                    <div style="color: var(--color-text-muted);">Click "Generate Fixes" to see a GitHub-style diff of recommended code patches.</div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Download button -->
+          <div class="download-section">
+            <button class="btn-primary" id="download-btn">
+              <span class="btn__text">Download Report</span>
+              <div class="btn__spinner" id="download-spinner"></div>
+            </button>
+          </div>
+        </div>
+      </section>
+
+      <!-- Footer -->
+      <footer class="footer">
+        <div class="container">
+          <p>Built with AI · Powered by your imagination</p>
+        </div>
+      </footer>
+    </section>
+  `;
 }

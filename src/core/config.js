@@ -8,17 +8,20 @@
 export const CONFIG = {
 
   /* ── App meta ── */
-  APP_NAME:    'AI UX Auditor',
+  APP_NAME:    'UX DevTools',
   APP_VERSION: '1.0.0',
 
   /* ── API ── */
   API: {
-    ENDPOINT:       '/analyze',
+    ENDPOINT:       'http://localhost:5000/analyze',  // your backend
     METHOD:         'POST',
     TIMEOUT_MS:     15000,
     MOCK_DELAY_MS:  1800,   // Simulated latency in demo mode
-    USE_MOCK:       true,   // Flip to false when real backend is ready
+    USE_MOCK:       false,   // Flip to false when real backend is ready
   },
+
+  /* ── API Base URL (for all endpoints) ── */
+  API_BASE_URL: 'http://localhost:8000',
 
   /* ── Score thresholds ── */
   SCORE: {

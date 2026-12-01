@@ -65,12 +65,25 @@ async function _fetchReal(url) {
   // HTTP-level error
   if (!response.ok) {
     let message = `Server error (${response.status}).`;
+    let fallbackData = null;
     try {
       const body = await response.json();
       if (body?.error) message = body.error;
+      // If server provides fallback data despite error, use it
+      if (body?.data) fallbackData = body.data;
     } catch {
       // ignore JSON parse failure on error responses
     }
+    
+    // If we have fallback data from the server, validate and return it
+    if (fallbackData) {
+      try {
+        return _validateResponse(fallbackData);
+      } catch {
+        // If fallback validation fails, throw original error
+      }
+    }
+    
     throw new Error(message);
   }
 
@@ -90,6 +103,8 @@ async function _fetchReal(url) {
    _validateResponse(data)
    Ensures the response has the expected
    shape and coerces types where safe.
+   Handles both legacy string and new object
+   recommendation formats.
    Throws if the response is unusable.
    ───────────────────────────────────────── */
 function _validateResponse(data) {
@@ -106,13 +121,38 @@ function _validateResponse(data) {
     ? data.issues.filter(i => typeof i === 'string')
     : [];
 
-  const recommendations = Array.isArray(data.recommendations)
-    ? data.recommendations.filter(r => typeof r === 'string')
-    : [];
+  // Handle both legacy string recommendations and new object recommendations
+  let recommendations = [];
+  if (Array.isArray(data.recommendations)) {
+    recommendations = data.recommendations.map(r => {
+      if (typeof r === 'string') {
+        // Legacy format: convert string to object
+        return {
+          title: r,
+          description: r,
+          codeSnippet: '',
+          estimatedImpact: 5,
+          category: 'general'
+        };
+      } else if (r && typeof r === 'object') {
+        // New format: ensure all required fields exist
+        return {
+          title: r.title || 'Unknown Issue',
+          description: r.description || 'No description',
+          codeSnippet: r.codeSnippet || '',
+          estimatedImpact: Number(r.estimatedImpact) || 5,
+          category: r.category || 'general'
+        };
+      }
+      return null;
+    }).filter(r => r !== null);
+  }
 
   return {
     score:           Math.round(score),
+    metrics:         data.metrics || {},
     issues,
     recommendations,
+    url:             data.url || 'unknown'
   };
 }

@@ -1,102 +1,294 @@
 /* =========================================
    features/report/reportEvents.js
-   All event listeners for the report view.
-   Currently handles the Download PDF button.
-   Wired up after the report shell is built.
-   No rendering logic lives here.
+   Report view event handlers.
+   Wires up PDF download button clicks and
+   manages download states.
    ========================================= */
 
-import { CONFIG }       from '../../core/config.js';
-import { generatePDF }  from './reportPDF.js';
+import { CONFIG } from '../../core/config.js';
 
 /* ─────────────────────────────────────────
    initReportEvents()
-   Uses event delegation on the results
-   region so it works even when the shell
-   is created dynamically after page load.
-   Call once from main.js on app init.
+   Sets up event listeners for the report view.
+   Uses event delegation since report is rendered
+   dynamically after analysis.
    ───────────────────────────────────────── */
 export function initReportEvents() {
-  // Delegate from #app so we catch dynamically-inserted buttons
-  document.getElementById('app')?.addEventListener('click', async (e) => {
-    const btn = e.target.closest('#downloadPdfBtn');
-    if (btn) {
-      await _handleDownloadPDF(btn);
+  // Use event delegation on document for download button & tabs
+  document.addEventListener('click', async (e) => {
+    const target = e.target;
+
+    // Download report PDF
+    if (target.id === 'download-btn' || target.closest('#download-btn')) {
+      handleDownload();
+      return;
+    }
+
+    // Tab switch
+    if (target.classList.contains('tab-btn')) {
+      const tab = target.dataset.tab;
+      if (tab) {
+        switchReportTab(tab);
+      }
+      return;
+    }
+
+    // Generate fixes (patches)
+    if (target.id === 'generate-fix-btn') {
+      await handleGenerateFixes();
+      return;
+    }
+
+    // Copy code button
+    if (target.classList.contains('btn-copy')) {
+      handleCopyCode(target);
+      return;
+    }
+
+    // Apply fix button
+    if (target.classList.contains('btn-apply')) {
+      handleApplyFix(target);
+      return;
     }
   });
 }
 
-/* ─────────────────────────────────────────
-   _handleDownloadPDF(btn)
-   Sets the button to loading state,
-   calls generatePDF(), then restores the
-   button regardless of success or failure.
-   ───────────────────────────────────────── */
-async function _handleDownloadPDF(btn) {
-  if (btn.disabled) return;
+function switchReportTab(tabName) {
+  const tabs = document.querySelectorAll('.tab-btn');
+  tabs.forEach(btn => {
+    btn.classList.toggle('tab-btn--active', btn.dataset.tab === tabName);
+  });
 
-  _setBtnLoading(btn, true);
+  const issuesTab = document.getElementById('tab-issues');
+  const fixTab = document.getElementById('tab-fixes');
+
+  if (issuesTab && fixTab) {
+    issuesTab.style.display = tabName === 'issues' ? 'block' : 'none';
+    fixTab.style.display = tabName === 'fixes' ? 'block' : 'none';
+  }
+}
+
+async function handleGenerateFixes() {
+  const fixBtn = document.getElementById('generate-fix-btn');
+  const fixSpinner = document.getElementById('fix-spinner');
+  const fixStatus = document.getElementById('fix-status');
+  const results = document.querySelector('.results-region');
+  const diffView = document.getElementById('diff-view');
+
+  if (!fixBtn || !fixSpinner || !results || !diffView) return;
+
+  const url = results.dataset.url;
+  if (!url) {
+    fixStatus.textContent = 'No URL found to generate fixes.';
+    return;
+  }
 
   try {
-    await generatePDF();
-  } catch (err) {
-    console.error('[reportEvents] PDF generation failed:', err);
-    _showPdfError(err.message);
+    fixBtn.disabled = true;
+    fixSpinner.style.opacity = '1';
+    fixStatus.textContent = 'Generating patch suggestions...';
+
+    const response = await fetch(`${CONFIG.API_BASE_URL}/improve-html`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ url })
+    });
+
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({}));
+      throw new Error(error.error || 'Failed to fetch patch');
+    }
+
+    const data = await response.json();
+
+    const original = data.original || '';
+    const improved = data.improved || '';
+
+    renderGitHubDiff(original, improved);
+
+    fixStatus.textContent = `Patch generated (${data.count || 0} changes).`;
+  } catch (error) {
+    console.error('Fix generation error:', error);
+    fixStatus.textContent = `Error: ${error.message}`;
   } finally {
-    _setBtnLoading(btn, false);
+    fixBtn.disabled = false;
+    fixSpinner.style.opacity = '0';
+  }
+}
+
+function renderGitHubDiff(original, improved) {
+  const diffView = document.getElementById('diff-view');
+  if (!diffView || !window.Diff2Html || !window.Diff) {
+    if (diffView) {
+      diffView.innerHTML = '<p style="color: var(--color-text-muted);">Diff viewer is not available.</p>';
+    }
+    return;
+  }
+
+  const diffString = window.Diff.createTwoFilesPatch(
+    'Original',
+    'Improved',
+    original,
+    improved,
+    '',
+    '',
+    { context: 3 }
+  );
+
+  const diffHtml = window.Diff2Html.html(diffString, {
+    drawFileList: false,
+    matching: 'lines',
+    outputFormat: 'side-by-side',
+    renderNothingWhenEmpty: false
+  });
+
+  diffView.innerHTML = diffHtml;
+}
+
+
+/* ─────────────────────────────────────────
+   handleDownload()
+   Generates and downloads a PDF report
+   containing the audit results.
+   ───────────────────────────────────────── */
+function handleDownload() {
+  const downloadBtn = document.getElementById('download-btn');
+  const btnText = downloadBtn?.querySelector('.btn__text');
+  const btnSpinner = downloadBtn?.querySelector('.btn__spinner');
+
+  if (!downloadBtn || !btnText || !btnSpinner) return;
+
+  // Set loading state
+  downloadBtn.disabled = true;
+  btnText.textContent = CONFIG.COPY.BTN_DOWNLOAD_BUSY;
+  btnSpinner.style.display = 'block';
+
+  try {
+    // Generate PDF
+    const pdf = generatePDF();
+
+    // Get filename with safe domain extraction
+    const url = new URL(window.location.href);
+    const domain = (url.hostname || 'report').replace('www.', '');
+    const filename = `${CONFIG.PDF.FILENAME_PREFIX}-${domain}.pdf`;
+
+    // Download
+    pdf.save(filename);
+
+  } catch (error) {
+    console.error('[reportEvents] PDF generation failed:', error);
+    // Could show error, but for now just log
+  } finally {
+    // Reset loading state
+    downloadBtn.disabled = false;
+    btnText.textContent = CONFIG.COPY.BTN_DOWNLOAD_IDLE;
+    btnSpinner.style.display = 'none';
   }
 }
 
 /* ─────────────────────────────────────────
-   _setBtnLoading(btn, loading)
-   Toggles the download button between
-   idle and generating states.
+   generatePDF()
+   Creates a jsPDF document with the audit report.
+   Returns the PDF instance.
    ───────────────────────────────────────── */
-function _setBtnLoading(btn, loading) {
-  const textEl = btn.querySelector('.btn__text');
+function generatePDF() {
+  const { jsPDF } = window.jspdf;
+  const pdf = new jsPDF(CONFIG.PDF.PAGE_ORIENTATION, 'mm', CONFIG.PDF.PAGE_FORMAT);
 
-  if (loading) {
-    btn.disabled = true;
-    btn.classList.add('is-loading');
-    if (textEl) textEl.textContent = CONFIG.COPY.BTN_DOWNLOAD_BUSY;
-  } else {
-    btn.disabled = false;
-    btn.classList.remove('is-loading');
-    if (textEl) textEl.textContent = CONFIG.COPY.BTN_DOWNLOAD_IDLE;
+  const margin = CONFIG.PDF.MARGIN;
+  const pageWidth = pdf.internal.pageSize.getWidth();
+  const pageHeight = pdf.internal.pageSize.getHeight();
+  const contentWidth = pageWidth - 2 * margin;
+  let y = margin;
+
+  // Colors
+  const brandColor = CONFIG.PDF.BRAND_COLOR;
+  const greenColor = CONFIG.PDF.GREEN_COLOR;
+  const redColor = CONFIG.PDF.RED_COLOR;
+  const darkBg = CONFIG.PDF.DARK_BG;
+  const textPrimary = CONFIG.PDF.TEXT_PRIMARY;
+  const textMuted = CONFIG.PDF.TEXT_MUTED;
+
+  // Get data from DOM
+  const score = document.querySelector('.score-ring__number')?.textContent || '0';
+  const grade = document.querySelector('.score-ring__grade')?.textContent || '';
+  const issues = Array.from(document.querySelectorAll('.issue-item')).map(li => li.textContent);
+  const recommendations = Array.from(document.querySelectorAll('.rec-item')).map(li => li.textContent);
+
+  // Header
+  pdf.setFillColor(...darkBg);
+  pdf.rect(0, 0, pageWidth, pageHeight, 'F');
+
+  pdf.setTextColor(...textPrimary);
+  pdf.setFont(CONFIG.PDF.FONT_FAMILY, 'bold');
+  pdf.setFontSize(24);
+  pdf.text(CONFIG.APP_NAME, margin, y);
+  y += 10;
+
+  pdf.setFontSize(16);
+  pdf.setTextColor(...textMuted);
+  pdf.text('UX Audit Report', margin, y);
+  y += 20;
+
+  // Score section
+  pdf.setFillColor(...brandColor);
+  pdf.rect(margin, y, 60, 30, 'F');
+  pdf.setTextColor(255, 255, 255);
+  pdf.setFontSize(20);
+  pdf.setFont(CONFIG.PDF.FONT_FAMILY, 'bold');
+  pdf.text(score, margin + 30, y + 20, { align: 'center' });
+  y += 40;
+
+  pdf.setTextColor(...textPrimary);
+  pdf.setFontSize(14);
+  pdf.text(`Grade: ${grade}`, margin, y);
+  y += 20;
+
+  // Issues
+  if (issues.length > 0) {
+    pdf.setTextColor(...redColor);
+    pdf.setFont(CONFIG.PDF.FONT_FAMILY, 'bold');
+    pdf.setFontSize(16);
+    pdf.text('Issues Found', margin, y);
+    y += 10;
+
+    pdf.setTextColor(...textPrimary);
+    pdf.setFont(CONFIG.PDF.FONT_FAMILY, 'normal');
+    pdf.setFontSize(12);
+
+    issues.forEach(issue => {
+      if (y > pageHeight - 20) {
+        pdf.addPage();
+        y = margin;
+      }
+      pdf.text(`• ${issue}`, margin + 5, y);
+      y += 8;
+    });
+
+    y += 10;
   }
-}
 
-/* ─────────────────────────────────────────
-   _showPdfError(message)
-   Displays a brief error toast below the
-   download button when PDF generation fails.
-   Auto-removes after 4 seconds.
-   ───────────────────────────────────────── */
-function _showPdfError(message) {
-  // Remove any existing toast
-  document.getElementById('pdfErrorToast')?.remove();
+  // Recommendations
+  if (recommendations.length > 0) {
+    pdf.setTextColor(...greenColor);
+    pdf.setFont(CONFIG.PDF.FONT_FAMILY, 'bold');
+    pdf.setFontSize(16);
+    pdf.text('Recommendations', margin, y);
+    y += 10;
 
-  const toast = document.createElement('div');
-  toast.id        = 'pdfErrorToast';
-  toast.className = 'error-banner';
-  toast.style.cssText = `
-    max-width: 100%;
-    margin: 8px 0 0 0;
-    justify-content: flex-end;
-  `;
-  toast.innerHTML = `
-    <svg width="14" height="14" viewBox="0 0 14 14" fill="none">
-      <circle cx="7" cy="7" r="5.5" stroke="#ef4444" stroke-width="1.4"/>
-      <path d="M7 4.5v3M7 9v.5" stroke="#ef4444"
-        stroke-width="1.4" stroke-linecap="round"/>
-    </svg>
-    <span>${message || 'Could not generate PDF. Please try again.'}</span>
-  `;
+    pdf.setTextColor(...textPrimary);
+    pdf.setFont(CONFIG.PDF.FONT_FAMILY, 'normal');
+    pdf.setFontSize(12);
 
-  // Insert after the results-actions bar
-  const actionsBar = document.querySelector('.results-actions');
-  actionsBar?.insertAdjacentElement('afterend', toast);
+    recommendations.forEach(rec => {
+      if (y > pageHeight - 20) {
+        pdf.addPage();
+        y = margin;
+      }
+      pdf.text(`• ${rec}`, margin + 5, y);
+      y += 8;
+    });
+  }
 
-  // Auto-dismiss
-  setTimeout(() => toast.remove(), 4000);
+  return pdf;
 }
