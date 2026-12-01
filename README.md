@@ -6,7 +6,8 @@ An AI-powered website UX, performance, and accessibility analysis tool.
 
 - **Real Lighthouse Analysis, no key required** - Uses PageSpeed Insights when a key is set, otherwise runs Lighthouse in your local Chrome/Edge
 - **HTML quick scan fallback** - Real accessibility/SEO/best-practice checks of the page markup when Lighthouse cannot run
-- **AI-Powered Recommendations** - OpenAI GPT generates smart suggestions
+- **AI summary** - A local LLM via Ollama (e.g. Llama 3) explains the results in plain language and names the top priority; OpenAI is an optional alternative
+- **Rule-based fixes** - Every detected issue gets a matching fix with a code snippet
 - **Modern UI** - Clean, responsive interface
 - **PDF Export** - Download detailed reports
 - **Mobile & Desktop audits** - Choose the device Lighthouse emulates
@@ -33,10 +34,10 @@ An AI-powered website UX, performance, and accessibility analysis tool.
    cp .env.example .env
    ```
 
-   Edit `.env`:
+   Everything works without keys. Optionally uncomment and fill in:
    ```env
-   OPENAI_API_KEY=your_openai_api_key_here
-   PAGESPEED_API_KEY=your_pagespeed_api_key_here
+   PAGESPEED_API_KEY=...   # faster, steadier Lighthouse results
+   OPENAI_API_KEY=sk-...   # only if you want OpenAI instead of a local Ollama model
    ```
 
 3. **Start the app**
@@ -65,7 +66,11 @@ docker run -p 8000:8000 --env-file .env ai-ux-auditor
 | `AUDIT_ENGINE` | `auto` | `auto`, one engine, or an ordered list such as `pagespeed,static` (see [Audit engines](#-audit-engines)) |
 | `TRUST_PROXY` | *(off)* | Set to `1` behind a hosting load balancer so rate limits apply per visitor |
 | `CHROME_PATH` | *(auto-detected)* | Browser used for local Lighthouse |
-| `OPENAI_MODEL` | `gpt-4o-mini` | Model used to rewrite recommendations |
+| `AI_PROVIDER` | `auto` | `auto` (Ollama if running, else OpenAI if keyed, else off), `ollama`, `openai` or `none` |
+| `OLLAMA_URL` | `http://localhost:11434` | Ollama server address |
+| `OLLAMA_MODEL` | *(auto)* | Model to use; by default a preferred installed one (`llama3.2:3b`, `llama3.2`, …) or the first installed |
+| `OPENAI_MODEL` | `gpt-4o-mini` | Model used when the provider is OpenAI |
+| `AI_TIMEOUT_MS` | `120000` | Give up on an AI summary after this long |
 | `ALLOWED_ORIGINS` | *(none)* | Comma-separated origins allowed to call the API cross-origin. Not needed when using the bundled frontend |
 | `ANALYZE_RATE_LIMIT` | `10` | `/analyze` requests per minute per IP |
 | `IMPROVE_RATE_LIMIT` | `30` | `/improve-html` requests per minute per IP |
@@ -73,7 +78,13 @@ docker run -p 8000:8000 --env-file .env ai-ux-auditor
 
 ## 🔧 API Keys
 
-### OpenAI (for AI recommendations)
+### AI summaries with Ollama (free, runs locally)
+1. Install [Ollama](https://ollama.com/) and pull a model, e.g. `ollama pull llama3.2:3b` (about 2 GB; smaller models answer faster on a CPU)
+2. Keep Ollama running and start the app; the log shows `🤖 AI summaries: ollama (model)`
+
+The report appears as soon as the audit finishes; the AI summary is written in the background and fills in when ready (on a CPU-only PC, 20–40 s with an 8B model). Only the audit results are sent to the model, never the audited page's content.
+
+### OpenAI (alternative to Ollama)
 1. Go to [OpenAI API Keys](https://platform.openai.com/api-keys)
 2. Create a new key
 3. Add to `.env`: `OPENAI_API_KEY=sk-...`
@@ -123,7 +134,8 @@ GitHub Pages (if enabled for this repo) can only show the static frontend; audit
 1. **User enters URL** → Frontend sends to backend
 2. **Lighthouse Analysis** → PageSpeed Insights, local Lighthouse, or the HTML quick scan
 3. **Issue Extraction** → Parses performance, accessibility, SEO data
-4. **AI Recommendations** → OpenAI generates actionable suggestions
+4. **Fixes** → every issue is matched to a rule-based fix with a code snippet
+5. **AI summary** → a background job asks the LLM (Ollama, or OpenAI) for a plain-language summary; the page polls `/ai-summary/:jobId` until it is ready
 5. **Results Display** → Frontend shows score, issues, recommendations
 6. **PDF Export** → Optional downloadable report
 
@@ -136,7 +148,7 @@ Frontend (Vanilla JS) ←→ Backend (Node.js/Express)
                               ↓
         PageSpeed API → local Lighthouse → HTML quick scan
                               ↓
-                     OpenAI API (optional)
+              Ollama (local LLM) or OpenAI: background AI summary
 ```
 
 ## 🎯 API Endpoints
@@ -164,6 +176,9 @@ Frontend (Vanilla JS) ←→ Backend (Node.js/Express)
 }
 ```
 `strategy` is optional: `"mobile"` (default) or `"desktop"`.
+
+### GET /ai-summary/:jobId
+`/analyze` responses include `ai`: `null` when no AI provider is available, otherwise `{ status: "pending", jobId, provider, model }`. Poll this endpoint until `status` is `done` (with `summary` and `topPriority`) or `failed`.
 
 ### GET /history?url=…&strategy=mobile
 Returns `{ url, strategy, entries: [{ timestamp, score, metrics }] }`, oldest first. Only Lighthouse audits (not quick scans) are recorded, up to 50 per URL and device.

@@ -1,7 +1,6 @@
 const path = require('node:path');
 const express = require('express');
 const cors = require('cors');
-const axios = require('axios');
 const { rateLimit } = require('express-rate-limit');
 require('dotenv').config();
 
@@ -15,12 +14,13 @@ const {
 } = require('./lib/urlSafety');
 const { runLocalLighthouse } = require('./lib/localLighthouse');
 const { staticAudit } = require('./lib/staticAudit');
+const { createLlmClient } = require('./lib/llm');
+const { createAiJobs } = require('./lib/aiJobs');
 const { createHistoryStore } = require('./lib/historyStore');
 
-// OpenAI API configuration
-const OPENAI_API_KEY = process.env.OPENAI_API_KEY || '';
-const OPENAI_MODEL = process.env.OPENAI_MODEL || 'gpt-4o-mini';
-const OPENAI_API_URL = 'https://api.openai.com/v1/chat/completions';
+// AI summaries: local Ollama model, or OpenAI, written in the background
+const llm = createLlmClient();
+const aiJobs = createAiJobs(llm);
 
 const MAX_HTML_BYTES = 1024 * 1024; // 1MB
 const PAGESPEED_TIMEOUT_MS = 60 * 1000;
@@ -157,6 +157,12 @@ app.post('/analyze', analyzeLimiter, async (req, res) => {
     const cached = cacheGet(cacheKey);
     if (cached) {
       console.log('✅ Cache HIT for:', url);
+      // Retry the AI summary if it failed before, or no model was running then
+      if (!cached.ai || cached.ai.status === 'failed') {
+        cached.ai = await aiJobs.start(cached, settled => {
+          cached.ai = settled;
+        });
+      }
       return res.json(cached);
     }
     console.log('🔄 Cache MISS for:', url);
@@ -174,8 +180,8 @@ app.post('/analyze', analyzeLimiter, async (req, res) => {
       metrics.bestPractices * 0.15
     );
 
-    // Step 3: Generate recommendations
-    const recommendations = await generateRecommendations(issues, metrics);
+    // Step 3: Rule-based recommendations for every issue found
+    const recommendations = generateSmartRecommendations(issues, metrics);
 
     const result = {
       url,
@@ -196,6 +202,13 @@ app.post('/analyze', analyzeLimiter, async (req, res) => {
       cacheSet(cacheKey, result);
       history.record(url, strategy, result);
     }
+
+    // Step 4: Start the AI summary in the background. The response goes out
+    // now with ai.status "pending"; the frontend polls /ai-summary/:jobId.
+    // When the job ends, the cached copy is updated so repeat visits get it.
+    result.ai = await aiJobs.start(result, settled => {
+      result.ai = settled;
+    });
 
     res.json(result);
   } catch (error) {
@@ -352,90 +365,6 @@ function extractMetrics(data) {
     }));
 
   return { metrics, issues, vitals };
-}
-
-// Rule-based recommendations, optionally rewritten by OpenAI when a key is set
-async function generateRecommendations(issues, metrics) {
-  const smartRecs = generateSmartRecommendations(issues, metrics);
-
-  if (!OPENAI_API_KEY) {
-    return smartRecs;
-  }
-
-  // refineIssueWithGPT never rejects; it falls back to the original issue.
-  return Promise.all(smartRecs.map(issue => refineIssueWithGPT(issue)));
-}
-
-async function refineIssueWithGPT(issue) {
-  const prompt = `You are a senior frontend developer reviewing a website.
-
-Rewrite this issue so it sounds like a real engineer wrote it.
-
-Make it:
-- direct
-- specific
-- human
-- not robotic
-
-Do NOT:
-- use phrases like "consider", "it is recommended"
-- repeat information
-- sound like AI
-
-INPUT:
-Title: ${issue.title}
-Description: ${issue.description}
-Code: ${issue.codeSnippet}
-
-OUTPUT FORMAT:
-Return ONLY a JSON object (no markdown, no explanation):
-{
-  "title": "rewritten title",
-  "description": "rewritten description",
-  "codeSnippet": "improved code if needed"
-}`;
-
-  try {
-    const response = await axios.post(
-      OPENAI_API_URL,
-      {
-        model: OPENAI_MODEL,
-        messages: [
-          {
-            role: 'system',
-            content: 'You are a helpful senior frontend developer. Always respond with valid JSON only.',
-          },
-          { role: 'user', content: prompt },
-        ],
-        temperature: 0.4,
-        max_tokens: 300,
-      },
-      {
-        headers: {
-          Authorization: `Bearer ${OPENAI_API_KEY}`,
-          'Content-Type': 'application/json',
-        },
-        timeout: 15000,
-      }
-    );
-
-    const text = response.data.choices[0].message.content.trim();
-    const cleanedText = text.replace(/```json\n?/g, '').replace(/```\n?/g, '').trim();
-    const jsonMatch = cleanedText.match(/\{[\s\S]*\}/);
-    if (!jsonMatch) return issue;
-
-    const parsed = JSON.parse(jsonMatch[0]);
-    const str = (value, fallback) => (typeof value === 'string' && value.trim() ? value : fallback);
-    return {
-      ...issue,
-      title: str(parsed.title, issue.title),
-      description: str(parsed.description, issue.description),
-      codeSnippet: str(parsed.codeSnippet, issue.codeSnippet),
-    };
-  } catch (error) {
-    console.error('GPT refinement error:', error.message);
-    return issue;
-  }
 }
 
 // Recommendation rules. Each rule fires when any issue text matches it, so
@@ -654,6 +583,13 @@ function generateSmartRecommendations(issues, metrics) {
   return recommendations.sort((a, b) => b.estimatedImpact - a.estimatedImpact).slice(0, 6);
 }
 
+// Status of a background AI summary
+app.get('/ai-summary/:jobId', historyLimiter, (req, res) => {
+  const job = aiJobs.get(req.params.jobId);
+  if (!job) return res.status(404).json({ error: 'Unknown or expired AI summary job' });
+  res.json(job);
+});
+
 // Past audits for a URL, oldest first
 app.get('/history', historyLimiter, (req, res) => {
   try {
@@ -717,16 +653,17 @@ if (require.main === module) {
   const PORT = process.env.PORT || 8000;
   app.listen(PORT, () => {
     console.log(`🚀 AI UX Auditor running on http://localhost:${PORT}`);
-    console.log(`💡 AI Mode: ${OPENAI_API_KEY ? `OpenAI (${OPENAI_MODEL})` : 'Smart Recommendations (no API key)'}`);
+    llm.resolve().then(target => {
+      console.log(target
+        ? `🤖 AI summaries: ${target.provider} (${target.model})`
+        : '🤖 AI summaries: off (start Ollama or set OPENAI_API_KEY to enable)');
+    });
     const order = engineOrder();
     console.log(`🔍 Audit engine: ${order.map(e => ENGINE_LABELS[e]).join(' → ')}`);
     if (order.includes('pagespeed') && !process.env.PAGESPEED_API_KEY) {
       console.log('   (no PAGESPEED_API_KEY: Google rejects most keyless requests, so expect fallbacks)');
     }
-    if (!OPENAI_API_KEY || !process.env.PAGESPEED_API_KEY) {
-      console.log('🔧 Optional: Set OPENAI_API_KEY and PAGESPEED_API_KEY in .env for enhanced features');
-    }
   });
 }
 
-module.exports = { app, extractMetrics, generateSmartRecommendations, parseEngines, history };
+module.exports = { app, extractMetrics, generateSmartRecommendations, parseEngines, history, aiJobs };
