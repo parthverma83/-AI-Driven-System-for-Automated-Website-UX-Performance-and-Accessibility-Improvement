@@ -1,6 +1,14 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { app, extractMetrics } = require('../server');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+
+// Keep test audits out of the real data/history.json
+const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ux-auditor-test-'));
+process.env.HISTORY_FILE = path.join(tmpDir, 'history.json');
+
+const { app, extractMetrics, history } = require('../server');
 
 let server;
 let base;
@@ -12,7 +20,11 @@ test.before(async () => {
   base = `http://127.0.0.1:${server.address().port}`;
 });
 
-test.after(() => new Promise(resolve => server.close(resolve)));
+test.after(async () => {
+  await new Promise(resolve => server.close(resolve));
+  await history.flush();
+  fs.rmSync(tmpDir, { recursive: true, force: true });
+});
 
 const post = (path, body) =>
   fetch(base + path, {
@@ -89,4 +101,42 @@ test('extractMetrics ignores not-applicable audits (score: null)', () => {
   assert.ok(issues.some(i => i.includes('Blocking')));
   assert.ok(!issues.includes('Poor Color Contrast'));
   assert.ok(!issues.includes('Missing Image Alt Text'));
+});
+
+test('/analyze rejects an unknown strategy', async () => {
+  const res = await post('/analyze', { url: 'https://example.com', strategy: 'tablet' });
+  assert.equal(res.status, 400);
+  assert.match((await res.json()).error, /strategy/);
+});
+
+test('extractMetrics returns lab metric values', () => {
+  const { vitals } = extractMetrics({
+    lighthouseResult: {
+      categories: {},
+      audits: {
+        'largest-contentful-paint': { score: 0.42, displayValue: '4.1 s' },
+        'cumulative-layout-shift': { score: null },
+      },
+    },
+  });
+  assert.deepEqual(vitals, [
+    { id: 'LCP', label: 'Largest Contentful Paint', value: '4.1 s', score: 0.42 },
+    { id: 'CLS', label: 'Cumulative Layout Shift', value: '—', score: null },
+  ]);
+});
+
+test('/history returns recorded audits per URL and device', async () => {
+  history.record('https://history.example/', 'desktop', { score: 70, metrics: { performance: 60 } }, 1000);
+  history.record('https://history.example/', 'desktop', { score: 80, metrics: { performance: 75 } }, 2000);
+
+  const res = await fetch(base + '/history?url=' + encodeURIComponent('https://history.example') + '&strategy=desktop');
+  assert.equal(res.status, 200);
+  const body = await res.json();
+  assert.equal(body.url, 'https://history.example/');
+  assert.deepEqual(body.entries.map(e => e.score), [70, 80]);
+
+  const mobile = await (await fetch(base + '/history?url=https://history.example/')).json();
+  assert.deepEqual(mobile.entries, [], 'mobile and desktop histories are separate');
+
+  assert.equal((await fetch(base + '/history?url=not-a-url')).status, 400);
 });

@@ -4,3 +4,4 @@ node_modules/
 *.log
 Untitled-1.txt
 response.json
+data/

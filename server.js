@@ -7,6 +7,7 @@ require('dotenv').config();
 
 const { applyPatchImprovements } = require('./lib/htmlPatcher');
 const { parsePublicHttpUrl, fetchPublicText, UserError } = require('./lib/urlSafety');
+const { createHistoryStore } = require('./lib/historyStore');
 
 // OpenAI API configuration
 const OPENAI_API_KEY = process.env.OPENAI_API_KEY || '';
@@ -15,6 +16,12 @@ const OPENAI_API_URL = 'https://api.openai.com/v1/chat/completions';
 
 const MAX_HTML_BYTES = 1024 * 1024; // 1MB
 const PAGESPEED_TIMEOUT_MS = 60 * 1000;
+
+const STRATEGIES = new Set(['mobile', 'desktop']);
+
+const history = createHistoryStore(
+  process.env.HISTORY_FILE || path.join(__dirname, 'data', 'history.json')
+);
 
 const app = express();
 
@@ -49,6 +56,14 @@ const improveLimiter = rateLimit({
   message: { error: 'Too many requests. Please wait a minute and try again.' },
 });
 
+const historyLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  limit: 60,
+  standardHeaders: 'draft-7',
+  legacyHeaders: false,
+  message: { error: 'Too many requests. Please wait a minute and try again.' },
+});
+
 // 🚀 Bounded cache (oldest entries evicted first) to avoid repeat PageSpeed calls
 const CACHE_DURATION_MS = 24 * 60 * 60 * 1000; // 24 hours
 const CACHE_MAX_ENTRIES = 200;
@@ -74,16 +89,25 @@ function cacheSet(key, data) {
   }
 }
 
+function parseStrategy(value) {
+  if (value === undefined || value === null || value === '') return 'mobile';
+  if (!STRATEGIES.has(value)) throw new UserError('strategy must be "mobile" or "desktop"');
+  return value;
+}
+
 app.post('/analyze', analyzeLimiter, async (req, res) => {
   let url;
+  let strategy;
   try {
     url = parsePublicHttpUrl(req.body?.url).href;
+    strategy = parseStrategy(req.body?.strategy);
   } catch (error) {
     return res.status(400).json({ error: error.message });
   }
+  const cacheKey = `${strategy}:${url}`;
 
   try {
-    const cached = cacheGet(url);
+    const cached = cacheGet(cacheKey);
     if (cached) {
       console.log('✅ Cache HIT for:', url);
       return res.json(cached);
@@ -93,14 +117,15 @@ app.post('/analyze', analyzeLimiter, async (req, res) => {
     let lighthouseData = null;
     let metrics;
     let issues;
+    let vitals = [];
     let estimated = false;
 
     try {
       // Step 1: Get Lighthouse data from PageSpeed Insights
-      lighthouseData = await getLighthouseData(url);
+      lighthouseData = await getLighthouseData(url, strategy);
 
       // Step 2: Extract metrics and issues
-      ({ metrics, issues } = extractMetrics(lighthouseData));
+      ({ metrics, issues, vitals } = extractMetrics(lighthouseData));
     } catch (error) {
       if (error.message !== 'RATE_LIMIT_EXCEEDED') throw error;
 
@@ -134,14 +159,21 @@ app.post('/analyze', analyzeLimiter, async (req, res) => {
 
     const result = {
       url,
+      strategy,
+      auditedAt: new Date().toISOString(),
       score: metrics.overall,
       metrics,
+      vitals,
       issues,
       recommendations,
       estimated,
     };
 
-    if (!estimated) cacheSet(url, result);
+    // Estimates are not measurements: never cache them or add them to history.
+    if (!estimated) {
+      cacheSet(cacheKey, result);
+      history.record(url, strategy, result);
+    }
 
     res.json(result);
   } catch (error) {
@@ -159,8 +191,8 @@ app.post('/analyze', analyzeLimiter, async (req, res) => {
 });
 
 // Get Lighthouse data from Google PageSpeed Insights API
-async function getLighthouseData(url) {
-  const params = new URLSearchParams({ url, strategy: 'mobile' });
+async function getLighthouseData(url, strategy = 'mobile') {
+  const params = new URLSearchParams({ url, strategy });
   for (const category of ['performance', 'accessibility', 'best-practices', 'seo']) {
     params.append('category', category);
   }
@@ -177,7 +209,16 @@ async function getLighthouseData(url) {
   return await response.json();
 }
 
-// Extract category scores and notable issues from Lighthouse data
+// Lab metrics shown in the report, in display order.
+const VITALS = [
+  { audit: 'largest-contentful-paint', id: 'LCP', label: 'Largest Contentful Paint' },
+  { audit: 'first-contentful-paint', id: 'FCP', label: 'First Contentful Paint' },
+  { audit: 'total-blocking-time', id: 'TBT', label: 'Total Blocking Time' },
+  { audit: 'cumulative-layout-shift', id: 'CLS', label: 'Cumulative Layout Shift' },
+  { audit: 'speed-index', id: 'SI', label: 'Speed Index' },
+];
+
+// Extract category scores, lab metrics and notable issues from Lighthouse data
 function extractMetrics(data) {
   const lighthouseResult = data?.lighthouseResult;
   if (!lighthouseResult) {
@@ -230,7 +271,16 @@ function extractMetrics(data) {
     if (metrics.seo < 70) issues.push('SEO Enhancement Required');
   }
 
-  return { metrics, issues };
+  const vitals = VITALS
+    .filter(v => audits[v.audit])
+    .map(v => ({
+      id: v.id,
+      label: v.label,
+      value: audits[v.audit].displayValue || '—',
+      score: typeof audits[v.audit].score === 'number' ? audits[v.audit].score : null,
+    }));
+
+  return { metrics, issues, vitals };
 }
 
 // Rule-based recommendations, optionally rewritten by OpenAI when a key is set
@@ -443,6 +493,17 @@ function generateSmartRecommendations(issues, metrics) {
   return recommendations.slice(0, 5);
 }
 
+// Past audits for a URL, oldest first
+app.get('/history', historyLimiter, (req, res) => {
+  try {
+    const url = parsePublicHttpUrl(req.query.url).href;
+    const strategy = parseStrategy(req.query.strategy);
+    res.json({ url, strategy, entries: history.get(url, strategy) });
+  } catch (error) {
+    res.status(error.status || 400).json({ error: error.message });
+  }
+});
+
 // Patch suggestion endpoint — accepts pasted HTML or a public URL to fetch
 app.post('/improve-html', improveLimiter, async (req, res) => {
   try {
@@ -502,4 +563,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { app, extractMetrics };
+module.exports = { app, extractMetrics, history };

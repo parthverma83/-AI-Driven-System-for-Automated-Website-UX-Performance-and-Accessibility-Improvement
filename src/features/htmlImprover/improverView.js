@@ -6,6 +6,7 @@
    ========================================= */
 
 import { CONFIG } from '../../core/config.js';
+import { escapeHtml as escapeText } from '../../core/escape.js';
 
 /* ─────────────────────────────────────────
    renderImproverHome(app)
@@ -112,7 +113,7 @@ export function renderImproverResults(app, data) {
             <ul style="margin: 0; padding: 0; list-style: none; display: flex; flex-wrap: wrap; gap: 8px;">
               ${improvements.map(imp => `
                 <li style="background: var(--color-accent-dim); color: var(--color-text-accent); padding: 6px 12px; border-radius: 4px; font-size: 13px;">
-                  ✓ ${imp}
+                  ✓ ${escapeText(imp)}
                 </li>
               `).join('')}
             </ul>
@@ -167,6 +168,8 @@ export function renderImproverResults(app, data) {
                 <h3 style="margin: 0 0 12px 0; font-size: 14px; font-weight: 600;">Original</h3>
                 <iframe 
                   id="original-frame"
+                  sandbox=""
+                  title="Original HTML preview"
                   style="
                     width: 100%;
                     height: 500px;
@@ -180,6 +183,8 @@ export function renderImproverResults(app, data) {
                 <h3 style="margin: 0 0 12px 0; font-size: 14px; font-weight: 600;">Improved</h3>
                 <iframe 
                   id="improved-frame"
+                  sandbox=""
+                  title="Improved HTML preview"
                   style="
                     width: 100%;
                     height: 500px;

@@ -4,8 +4,7 @@
    Bootstraps the home view and wires events.
    ========================================= */
 
-import { renderHome }       from './src/features/home/homeView.js';
-import { initHomeEvents }   from './src/features/home/homeEvents.js';
+import { navigateTo, MODES } from './src/core/navigation.js';
 import { initReportEvents } from './src/features/report/reportEvents.js';
 import { escapeHtml }       from './src/core/escape.js';
 
@@ -63,14 +62,11 @@ function boot() {
     return;
   }
 
-  // Step 1 — Render the home view (header + hero + input card) into #app
-  renderHome(app);
-
-  // Step 2 — Wire home events (Analyze button click, Enter key, URL input)
-  initHomeEvents();
-
-  // Step 3 — Wire report events via delegation (Download + diff)
+  // Step 1 — Wire report events once, via delegation (Download + diff)
   initReportEvents();
+
+  // Step 2 — Show the feature navigator (Audit by URL / Improve HTML)
+  navigateTo(MODES.NAVIGATOR);
 
   console.info('[AI UX Auditor] ✓ App booted successfully.');
 }

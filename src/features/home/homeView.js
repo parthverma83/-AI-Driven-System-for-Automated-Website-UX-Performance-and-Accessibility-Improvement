@@ -60,6 +60,17 @@ export function renderHome(app) {
               </button>
             </div>
             <p class="input-hint">${CONFIG.COPY.HINT}</p>
+            <fieldset class="strategy-toggle">
+              <legend class="strategy-toggle__legend">Device</legend>
+              <label class="strategy-toggle__option">
+                <input type="radio" name="strategy" value="mobile" checked />
+                <span>Mobile</span>
+              </label>
+              <label class="strategy-toggle__option">
+                <input type="radio" name="strategy" value="desktop" />
+                <span>Desktop</span>
+              </label>
+            </fieldset>
           </div>
         </div>
       </section>
@@ -76,6 +87,8 @@ export function renderHome(app) {
    ───────────────────────────────────────── */
 export function renderReport(app, result) {
   const { score, issues, recommendations, metrics } = result;
+  const vitals = Array.isArray(result.vitals) ? result.vitals : [];
+  const strategyLabel = result.strategy === 'desktop' ? 'Desktop' : 'Mobile';
 
   // Use metrics if available, otherwise calculate from score
   const perf = metrics?.performance || score;
@@ -109,7 +122,7 @@ export function renderReport(app, result) {
             </svg>
             <span>AI UX Auditor</span>
           </div>
-          <div class="badge badge--accent">Audit complete</div>
+          <div class="badge badge--accent">Audit complete · ${strategyLabel}</div>
         </div>
       </div>
     </section>
@@ -174,13 +187,18 @@ export function renderReport(app, result) {
             </details>
           </div>
 
+          ${vitals.length ? renderVitals(vitals, strategyLabel) : ''}
+
           <!-- Overall Score -->
           <div style="text-align: center; margin-bottom: 32px;">
             <div style="display: inline-block; padding: 24px; text-align: center; border: 3px solid ${color}; border-radius: 12px;">
-              <div style="font-size: 48px; font-weight: bold; color: ${color};">${score}</div>
-              <div style="font-size: 16px; color: var(--color-text-muted); margin-top: 4px;">${grade}</div>
+              <div class="score-ring__number" style="font-size: 48px; font-weight: bold; color: ${color};">${score}</div>
+              <div class="score-ring__grade" style="font-size: 16px; color: var(--color-text-muted); margin-top: 4px;">${grade}</div>
             </div>
           </div>
+
+          <!-- Audit history (filled in after render) -->
+          <div id="history-section" class="history" aria-live="polite"></div>
 
           <!-- Issues and recommendations -->
           <div class="results-grid">
@@ -273,5 +291,103 @@ export function renderReport(app, result) {
         </div>
       </footer>
     </section>
+  `;
+}
+/* ─────────────────────────────────────────
+   renderVitals(vitals, strategyLabel)
+   Lab metric tiles (LCP, FCP, TBT, CLS, SI)
+   coloured by Lighthouse's own rating.
+   ───────────────────────────────────────── */
+function renderVitals(vitals, strategyLabel) {
+  const rating = score =>
+    score === null || score === undefined ? 'na' : score >= 0.9 ? 'good' : score >= 0.5 ? 'average' : 'poor';
+  const ratingText = { good: 'Good', average: 'Needs improvement', poor: 'Poor', na: 'Not rated' };
+
+  return `
+    <div class="vitals">
+      <h2 class="vitals__title">Lab metrics <span class="vitals__strategy">${escapeHtml(strategyLabel)}</span></h2>
+      <div class="vitals__grid">
+        ${vitals.map(v => {
+          const r = rating(v.score);
+          return `
+            <div class="vital vital--${r}" title="${escapeHtml(v.label)}: ${ratingText[r]}">
+              <div class="vital__id">${escapeHtml(v.id)}</div>
+              <div class="vital__value">${escapeHtml(v.value)}</div>
+              <div class="vital__label">${escapeHtml(v.label)}</div>
+              <div class="vital__rating">${ratingText[r]}</div>
+            </div>`;
+        }).join('')}
+      </div>
+    </div>
+  `;
+}
+
+/* ─────────────────────────────────────────
+   renderHistory(container, entries)
+   Shows how the overall score changed across
+   past audits of the same URL + device.
+   entries: [{ timestamp, score, metrics }], oldest first
+   ───────────────────────────────────────── */
+export function renderHistory(container, entries) {
+  if (!container) return;
+  if (!entries.length) {
+    container.innerHTML = '';
+    return;
+  }
+
+  const fmt = ts => new Date(ts).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+
+  if (entries.length === 1) {
+    container.innerHTML = `
+      <h2 class="history__title">History</h2>
+      <p class="history__empty">This is the first recorded audit of this URL. Run it again after making changes to track progress.</p>
+    `;
+    return;
+  }
+
+  const latest = entries[entries.length - 1];
+  const previous = entries[entries.length - 2];
+  const delta = latest.score - previous.score;
+  const deltaClass = delta > 0 ? 'up' : delta < 0 ? 'down' : 'flat';
+  const deltaText = delta > 0 ? `+${delta}` : String(delta);
+
+  // Sparkline of overall scores on a fixed 0–100 scale
+  const W = 600, H = 120, PAD = 12;
+  const x = i => PAD + (i * (W - 2 * PAD)) / (entries.length - 1);
+  const y = v => H - PAD - (Math.max(0, Math.min(100, v)) / 100) * (H - 2 * PAD);
+  const points = entries.map((e, i) => `${x(i).toFixed(1)},${y(e.score).toFixed(1)}`).join(' ');
+
+  const recent = entries.slice(-5).reverse();
+  const cell = v => (Number.isFinite(v) ? v : '—');
+
+  container.innerHTML = `
+    <h2 class="history__title">History</h2>
+    <p class="history__summary">
+      <span class="history__delta history__delta--${deltaClass}">${deltaText}</span>
+      since the previous audit on ${escapeHtml(fmt(previous.timestamp))} · ${entries.length} audits recorded
+    </p>
+    <svg class="history__chart" viewBox="0 0 ${W} ${H}" role="img"
+         aria-label="Overall score over ${entries.length} audits, from ${entries[0].score} to ${latest.score}">
+      <line x1="${PAD}" x2="${W - PAD}" y1="${y(90)}" y2="${y(90)}" class="history__guide" />
+      <line x1="${PAD}" x2="${W - PAD}" y1="${y(70)}" y2="${y(70)}" class="history__guide" />
+      <polyline points="${points}" class="history__line" />
+      ${entries.map((e, i) => `<circle cx="${x(i).toFixed(1)}" cy="${y(e.score).toFixed(1)}" r="3.5" class="history__point"><title>${escapeHtml(fmt(e.timestamp))}: ${e.score}</title></circle>`).join('')}
+    </svg>
+    <table class="history__table">
+      <thead>
+        <tr><th scope="col">Date</th><th scope="col">Overall</th><th scope="col">Perf</th><th scope="col">A11y</th><th scope="col">SEO</th><th scope="col">Best Pr.</th></tr>
+      </thead>
+      <tbody>
+        ${recent.map(e => `
+          <tr>
+            <td>${escapeHtml(fmt(e.timestamp))}</td>
+            <td><strong>${cell(e.score)}</strong></td>
+            <td>${cell(e.metrics?.performance)}</td>
+            <td>${cell(e.metrics?.accessibility)}</td>
+            <td>${cell(e.metrics?.seo)}</td>
+            <td>${cell(e.metrics?.bestPractices)}</td>
+          </tr>`).join('')}
+      </tbody>
+    </table>
   `;
 }

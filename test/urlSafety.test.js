@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { parsePublicHttpUrl, isPrivateAddress, fetchPublicText } = require('../lib/urlSafety');
+const { parsePublicHttpUrl, isPrivateAddress, safeLookup, fetchPublicText } = require('../lib/urlSafety');
 
 test('accepts public http(s) URLs', () => {
   assert.equal(parsePublicHttpUrl('https://example.com').href, 'https://example.com/');
@@ -43,4 +43,12 @@ test('classifies addresses', () => {
 
 test('fetchPublicText refuses private targets before connecting', async () => {
   await assert.rejects(fetchPublicText('http://127.0.0.1:1/'), { name: 'UserError' });
+});
+
+test('safeLookup refuses hostnames that resolve to private addresses (DNS rebinding)', async () => {
+  // "localhost" resolves to a loopback address; this is the check made at connect time.
+  for (const all of [false, true]) {
+    const err = await new Promise(resolve => safeLookup('localhost', { all }, e => resolve(e)));
+    assert.equal(err?.name, 'UserError');
+  }
 });

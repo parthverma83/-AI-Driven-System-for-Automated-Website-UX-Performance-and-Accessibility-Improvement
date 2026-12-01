@@ -13,7 +13,14 @@ import { CONFIG } from '../../core/config.js';
    Uses event delegation since report is rendered
    dynamically after analysis.
    ───────────────────────────────────────── */
+let reportEventsWired = false;
+
 export function initReportEvents() {
+  // The listener is delegated on document, so it must only be added once;
+  // otherwise every click would run its handler several times.
+  if (reportEventsWired) return;
+  reportEventsWired = true;
+
   // Use event delegation on document for download button & tabs
   document.addEventListener('click', async (e) => {
     const target = e.target;

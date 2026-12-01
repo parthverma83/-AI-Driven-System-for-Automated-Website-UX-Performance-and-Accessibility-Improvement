@@ -24,11 +24,32 @@ import { fetchMock } from './mockData.js';
 
    Throws a descriptive Error on failure.
    ───────────────────────────────────────── */
-export async function analyzeUrl(url) {
+export async function analyzeUrl(url, strategy = 'mobile') {
   if (CONFIG.API.USE_MOCK) {
     return fetchMock(url);
   }
-  return _fetchReal(url);
+  return _fetchReal(url, strategy);
+}
+
+/* ─────────────────────────────────────────
+   fetchHistory(url, strategy)
+   Returns past audits for a URL, oldest first:
+   [{ timestamp, score, metrics }]
+   Resolves to [] if history is unavailable.
+   ───────────────────────────────────────── */
+export async function fetchHistory(url, strategy = 'mobile') {
+  if (CONFIG.API.USE_MOCK) return [];
+  try {
+    const params = new URLSearchParams({ url, strategy });
+    const response = await fetch(`${CONFIG.API_BASE_URL}/history?${params}`);
+    if (!response.ok) return [];
+    const data = await response.json();
+    return Array.isArray(data?.entries)
+      ? data.entries.filter(e => Number.isFinite(e?.timestamp) && Number.isFinite(e?.score))
+      : [];
+  } catch {
+    return [];
+  }
 }
 
 /* ─────────────────────────────────────────
@@ -37,7 +58,7 @@ export async function analyzeUrl(url) {
    Applies a timeout, validates the response
    shape, and normalises the data.
    ───────────────────────────────────────── */
-async function _fetchReal(url) {
+async function _fetchReal(url, strategy) {
   const controller = new AbortController();
   const timeoutId  = setTimeout(
     () => controller.abort(),
@@ -50,7 +71,7 @@ async function _fetchReal(url) {
     response = await fetch(CONFIG.API.ENDPOINT, {
       method:  CONFIG.API.METHOD,
       headers: { 'Content-Type': 'application/json' },
-      body:    JSON.stringify({ url }),
+      body:    JSON.stringify({ url, strategy }),
       signal:  controller.signal,
     });
   } catch (err) {
@@ -155,5 +176,10 @@ function _validateResponse(data) {
     recommendations,
     url:             data.url || 'unknown',
     estimated:       data.estimated === true,
+    strategy:        data.strategy === 'desktop' ? 'desktop' : 'mobile',
+    auditedAt:       typeof data.auditedAt === 'string' ? data.auditedAt : null,
+    vitals:          Array.isArray(data.vitals)
+      ? data.vitals.filter(v => v && typeof v.id === 'string' && typeof v.value === 'string')
+      : [],
   };
 }

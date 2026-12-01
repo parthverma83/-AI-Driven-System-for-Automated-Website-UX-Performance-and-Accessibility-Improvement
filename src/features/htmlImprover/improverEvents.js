@@ -7,6 +7,7 @@
 
 import { renderImproverHome, renderImproverResults, renderDiff, downloadFile, escapeHtml } from './improverView.js';
 import { CONFIG } from '../../core/config.js';
+import { addNavigationButtons } from '../../core/navigation.js';
 
 let currentImprovementData = null;
 
@@ -90,6 +91,7 @@ export function initResultsEvents(app) {
       const app = document.getElementById('app');
       renderImproverHome(app);
       initImproverEvents(app);
+      addNavigationButtons();
     });
   }
 }
@@ -133,6 +135,7 @@ async function handleImprove() {
     // Render results
     const app = document.getElementById('app');
     renderImproverResults(app, data);
+    addNavigationButtons();
 
     // Render diff
     const diffView = document.getElementById('diff-view');

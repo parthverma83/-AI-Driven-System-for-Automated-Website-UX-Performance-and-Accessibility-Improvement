@@ -9,7 +9,7 @@ import { initReportEvents }     from '../features/report/reportEvents.js';
 import { renderImproverHome }   from '../features/htmlImprover/improverView.js';
 import { initImproverEvents }   from '../features/htmlImprover/improverEvents.js';
 
-const MODES = {
+export const MODES = {
   NAVIGATOR: 'navigator',
   URL_AUDIT: 'url-audit',
   HTML_IMPROVER: 'html-improver'
@@ -53,7 +53,7 @@ export function renderNavigator(app) {
           <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 24px;">
             
             <!-- URL Audit Card -->
-            <div class="input-card" style="cursor: pointer; transition: all 0.3s;" id="url-audit-card">
+            <div class="input-card" style="cursor: pointer; transition: all 0.3s;" id="url-audit-card" role="button" tabindex="0" aria-label="Audit by URL">
               <div class="input-card__inner">
                 <div style="font-size: 48px; margin-bottom: 16px;">🔍</div>
                 <h2 style="margin: 0 0 12px 0; font-size: 22px; font-weight: 600;">Audit by URL</h2>
@@ -69,7 +69,7 @@ export function renderNavigator(app) {
             </div>
 
             <!-- HTML Improver Card -->
-            <div class="input-card" style="cursor: pointer; transition: all 0.3s;" id="html-improver-card">
+            <div class="input-card" style="cursor: pointer; transition: all 0.3s;" id="html-improver-card" role="button" tabindex="0" aria-label="Improve HTML">
               <div class="input-card__inner">
                 <div style="font-size: 48px; margin-bottom: 16px;">✨</div>
                 <h2 style="margin: 0 0 12px 0; font-size: 22px; font-weight: 600;">Improve HTML</h2>
@@ -97,14 +97,20 @@ export function renderNavigator(app) {
     </footer>
   `;
 
-  // Wire up card clicks
-  document.getElementById('url-audit-card')?.addEventListener('click', () => {
-    navigateTo(MODES.URL_AUDIT);
-  });
-
-  document.getElementById('html-improver-card')?.addEventListener('click', () => {
-    navigateTo(MODES.HTML_IMPROVER);
-  });
+  // Wire up card clicks (and Enter/Space, since the cards act as buttons)
+  const wireCard = (id, mode) => {
+    const card = document.getElementById(id);
+    if (!card) return;
+    card.addEventListener('click', () => navigateTo(mode));
+    card.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        navigateTo(mode);
+      }
+    });
+  };
+  wireCard('url-audit-card', MODES.URL_AUDIT);
+  wireCard('html-improver-card', MODES.HTML_IMPROVER);
 
   currentMode = MODES.NAVIGATOR;
 }
@@ -122,12 +128,14 @@ export function navigateTo(mode) {
       renderHome(app);
       initHomeEvents();
       initReportEvents();
+      addNavigationButtons();
       currentMode = MODES.URL_AUDIT;
       break;
 
     case MODES.HTML_IMPROVER:
       renderImproverHome(app);
       initImproverEvents(app);
+      addNavigationButtons();
       currentMode = MODES.HTML_IMPROVER;
       break;
 
@@ -137,6 +145,7 @@ export function navigateTo(mode) {
       currentMode = MODES.NAVIGATOR;
       break;
   }
+  window.scrollTo(0, 0);
 }
 
 /* ─────────────────────────────────────────

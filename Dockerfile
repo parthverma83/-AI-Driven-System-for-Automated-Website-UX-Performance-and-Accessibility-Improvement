@@ -10,6 +10,9 @@ COPY server.js index.html main.js ./
 COPY lib ./lib
 COPY src ./src
 
+RUN mkdir -p /app/data && chown node:node /app/data
+VOLUME /app/data
+
 USER node
 EXPOSE 8000
 CMD ["node", "server.js"]

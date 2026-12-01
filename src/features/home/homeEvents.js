@@ -5,8 +5,9 @@
    presses, and manages loading/error states.
    ========================================= */
 
-import { analyzeUrl } from '../../services/api.js';
-import { renderReport } from './homeView.js';
+import { analyzeUrl, fetchHistory } from '../../services/api.js';
+import { renderReport, renderHistory } from './homeView.js';
+import { addNavigationButtons } from '../../core/navigation.js';
 import { CONFIG } from '../../core/config.js';
 
 /* ─────────────────────────────────────────
@@ -73,7 +74,10 @@ async function handleAnalyze() {
 
   try {
     // Call API
-    const result = await analyzeUrl(url);
+    const strategy = document.querySelector('input[name="strategy"]:checked')?.value === 'desktop'
+      ? 'desktop'
+      : 'mobile';
+    const result = await analyzeUrl(url, strategy);
 
     // Validate API response before processing
     if (!result || typeof result !== 'object') {
@@ -97,7 +101,14 @@ async function handleAnalyze() {
     const app = document.getElementById('app');
     if (app) {
       renderReport(app, result);
-      initReportEvents(); // Initialize report event handlers
+      addNavigationButtons();
+      window.scrollTo(0, 0);
+
+      // History is secondary: load it after the report is visible.
+      if (!result.estimated) {
+        fetchHistory(result.url, result.strategy)
+          .then(entries => renderHistory(document.getElementById('history-section'), entries));
+      }
     }
 
   } catch (error) {

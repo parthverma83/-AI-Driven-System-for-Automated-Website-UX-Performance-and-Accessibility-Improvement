@@ -8,6 +8,10 @@ An AI-powered website UX, performance, and accessibility analysis tool.
 - **AI-Powered Recommendations** - OpenAI GPT generates smart suggestions
 - **Modern UI** - Clean, responsive interface
 - **PDF Export** - Download detailed reports
+- **Mobile & Desktop audits** - Choose the device Lighthouse emulates
+- **Lab metrics** - LCP, FCP, TBT, CLS and Speed Index values, rated by Lighthouse
+- **Audit history** - Track a URL's score over time (stored in `data/history.json`)
+- **HTML Improver** - Paste HTML, get patch-style fixes with a diff and sandboxed preview
 - **Rate Limit Handling** - Graceful fallback when APIs are limited
 
 ## 🛠️ Setup
@@ -61,6 +65,7 @@ docker run -p 8000:8000 --env-file .env ai-ux-auditor
 | `ALLOWED_ORIGINS` | *(none)* | Comma-separated origins allowed to call the API cross-origin. Not needed when using the bundled frontend |
 | `ANALYZE_RATE_LIMIT` | `10` | `/analyze` requests per minute per IP |
 | `IMPROVE_RATE_LIMIT` | `30` | `/improve-html` requests per minute per IP |
+| `HISTORY_FILE` | `data/history.json` | Where audit history is stored |
 
 ## 🔧 API Keys
 
@@ -101,7 +106,8 @@ Frontend (Vanilla JS) ←→ Backend (Node.js/Express)
 ### POST /analyze
 ```json
 {
-  "url": "https://example.com"
+  "url": "https://example.com",
+  "strategy": "mobile"
 }
 ```
 
@@ -113,9 +119,15 @@ Frontend (Vanilla JS) ←→ Backend (Node.js/Express)
   "metrics": { "performance": 80, "accessibility": 90, "seo": 88, "bestPractices": 85, "overall": 85 },
   "issues": ["Slow LCP", "Poor contrast"],
   "recommendations": [{ "title": "...", "description": "...", "codeSnippet": "...", "estimatedImpact": 10, "category": "performance" }],
+  "vitals": [{ "id": "LCP", "label": "Largest Contentful Paint", "value": "2.1 s", "score": 0.92 }],
+  "strategy": "mobile",
   "estimated": false
 }
 ```
+`strategy` is optional: `"mobile"` (default) or `"desktop"`.
+
+### GET /history?url=…&strategy=mobile
+Returns `{ url, strategy, entries: [{ timestamp, score, metrics }] }`, oldest first. Only real (non-estimated) audits are recorded, up to 50 per URL and device.
 
 ### POST /improve-html
 Send `{ "html": "<html>..." }` (max 1MB) or `{ "url": "https://example.com" }`. Returns `original`, `improved`, `improvements` and `count`. Only public http(s) URLs are fetched; local and private-network addresses are refused.
@@ -141,8 +153,8 @@ When PageSpeed is rate limited, the app shows clearly labelled *estimated* score
 
 ## 📈 Future Enhancements
 
-- [ ] Multiple analysis strategies (desktop/mobile)
-- [ ] Historical tracking
+- [x] Multiple analysis strategies (desktop/mobile)
+- [x] Historical tracking
 - [ ] Batch analysis
 - [ ] Custom scoring algorithms
 - [ ] Integration with other audit tools
