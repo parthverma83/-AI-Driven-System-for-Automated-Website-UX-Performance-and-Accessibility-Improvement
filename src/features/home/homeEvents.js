@@ -5,8 +5,8 @@
    presses, and manages loading/error states.
    ========================================= */
 
-import { analyzeUrl, fetchHistory } from '../../services/api.js';
-import { renderReport, renderHistory } from './homeView.js';
+import { analyzeUrl, fetchHistory, fetchAiSummary } from '../../services/api.js';
+import { renderReport, renderHistory, renderAiSummary } from './homeView.js';
 import { addNavigationButtons } from '../../core/navigation.js';
 import { CONFIG } from '../../core/config.js';
 
@@ -115,6 +115,11 @@ async function handleAnalyze() {
       renderReport(app, result);
       addNavigationButtons();
       window.scrollTo(0, 0);
+
+      // The AI summary is written in the background; poll until it's ready.
+      if (result.ai?.status === 'pending' && result.ai.jobId) {
+        pollAiSummary(result.ai);
+      }
 
       // History is secondary: load it after the report is visible.
       if (!result.estimated) {
@@ -358,4 +363,27 @@ function handleDownloadReport() {
     // Show placeholder message
     alert('PDF download feature would be implemented here. This would generate a comprehensive report with scores, issues, and recommendations.');
   }, 2000);
+}
+
+/* ─────────────────────────────────────────
+   pollAiSummary(ai)
+   Checks the background AI job every 2s and
+   updates the card. Stops when the job ends,
+   after 3 minutes, or when the report is gone.
+   ───────────────────────────────────────── */
+async function pollAiSummary(ai) {
+  const container = document.getElementById('ai-summary');
+  const deadline = Date.now() + 3 * 60 * 1000;
+  while (container?.isConnected && Date.now() < deadline) {
+    await new Promise(resolve => setTimeout(resolve, 2000));
+    if (!container.isConnected) return;
+    const latest = await fetchAiSummary(ai.jobId);
+    if (latest && latest.status !== 'pending') {
+      renderAiSummary(container, { ...ai, ...latest });
+      return;
+    }
+  }
+  if (container?.isConnected) {
+    renderAiSummary(container, { ...ai, status: 'failed', error: 'The AI summary is taking too long.' });
+  }
 }

@@ -179,8 +179,46 @@ function _validateResponse(data) {
     source:          ['pagespeed', 'lighthouse-local', 'static'].includes(data.source) ? data.source : 'pagespeed',
     strategy:        data.strategy === 'desktop' ? 'desktop' : 'mobile',
     auditedAt:       typeof data.auditedAt === 'string' ? data.auditedAt : null,
+    ai:              _validateAi(data.ai),
     vitals:          Array.isArray(data.vitals)
       ? data.vitals.filter(v => v && typeof v.id === 'string' && typeof v.value === 'string')
       : [],
   };
+}
+
+/* ─────────────────────────────────────────
+   AI summary (generated in the background)
+   ───────────────────────────────────────── */
+function _validateAi(ai) {
+  if (!ai || typeof ai !== 'object') return null;
+  if (!['pending', 'done', 'failed'].includes(ai.status)) return null;
+  const str = v => (typeof v === 'string' ? v : '');
+  return {
+    status:      ai.status,
+    jobId:       str(ai.jobId),
+    provider:    str(ai.provider),
+    model:       str(ai.model),
+    summary:     str(ai.summary),
+    topPriority: str(ai.topPriority),
+    error:       str(ai.error),
+  };
+}
+
+/* ─────────────────────────────────────────
+   fetchAiSummary(jobId)
+   Current state of a background AI summary job.
+   Resolves to a validated ai object, or a
+   "failed" one if the job can't be read.
+   ───────────────────────────────────────── */
+export async function fetchAiSummary(jobId) {
+  try {
+    const response = await fetch(`${CONFIG.API_BASE_URL}/ai-summary/${encodeURIComponent(jobId)}`);
+    if (response.status === 404) {
+      return { status: 'failed', error: 'The AI summary expired. Run the audit again.' };
+    }
+    if (!response.ok) return null; // transient (e.g. rate limit): keep polling
+    return _validateAi(await response.json());
+  } catch {
+    return null;
+  }
 }

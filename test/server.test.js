@@ -7,6 +7,8 @@ const path = require('node:path');
 // Keep test audits out of the real data/history.json
 const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ux-auditor-test-'));
 process.env.HISTORY_FILE = path.join(tmpDir, 'history.json');
+// Keep tests independent of a local Ollama/OpenAI setup
+process.env.AI_PROVIDER = 'none';
 
 const { app, extractMetrics, history } = require('../server');
 
@@ -168,4 +170,10 @@ test('AUDIT_ENGINE accepts auto, a single engine, or an ordered list', () => {
   for (const bad of ['lighthouse', 'pagespeed,pagespeed', 'pagespeed,lighthouse']) {
     assert.throws(() => parseEngines(bad), /AUDIT_ENGINE/, bad);
   }
+});
+
+test('/ai-summary returns 404 for unknown jobs', async () => {
+  const res = await fetch(base + '/ai-summary/does-not-exist');
+  assert.equal(res.status, 404);
+  assert.ok((await res.json()).error);
 });
